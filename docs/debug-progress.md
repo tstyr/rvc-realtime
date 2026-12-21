@@ -9,9 +9,11 @@
 | 4 | INDEX Explorer | [PR #18](https://github.com/tstyr/rvc-realtime/pull/18)。登録済み INDEX の PCA、点／重心の実次元近傍検索、混合・保護の試算を実装。Windows で描画、検索距離、正規化重み、JSON 保存を確認 |
 | 5 | HuBERT 特徴量、モデル間比較、実験管理 | [PR #19](https://github.com/tstyr/rvc-realtime/pull/19) の試行モデル、実特徴、INDEX ヒット、メタデータ履歴。[PR #23](https://github.com/tstyr/rvc-realtime/pull/23) の録音、共通 PCA、距離分布比較。DirectML の INDEX なし融合グラフからの特徴取得と、複数話者の体系的な評価は範囲外 |
 | 6 | 手動フォルマント前処理 | [PR #20](https://github.com/tstyr/rvc-realtime/pull/20) の CPU／DirectML 再変換。Windows の CPU で 0 の WAV、加工時の RMVPE、出力長の一致と HuBERT 特徴の変化を確認 |
-| 7 | 自動フォルマント最適化 | [PR #21](https://github.com/tstyr/rvc-realtime/pull/21) の固定候補探索、保留検証、A/B、明示採用、プロファイル。[PR #24](https://github.com/tstyr/rvc-realtime/pull/24) の実験的ライブ適応。別録音での音質評価とゲーム併用は未確認 |
+| 7 | 自動フォルマント最適化 | [PR #21](https://github.com/tstyr/rvc-realtime/pull/21) の固定候補探索、保留検証、A/B、明示採用、プロファイル。[PR #24](https://github.com/tstyr/rvc-realtime/pull/24) の実験的ライブ適応を RX 7600 で 30 分確認。別録音での音質評価とゲーム併用は未確認 |
 | 8 | レイヤー解析 | [PR #22](https://github.com/tstyr/rvc-realtime/pull/22)。CPU の HuBERT 12 層・RMVPE のメルと salience・Synth の encoder と flow、DirectML のホストメルを 1 窓採取。先行 ZIP の CPU で 6 箇所と採取時の出力一致を確認。[PR #25](https://github.com/tstyr/rvc-realtime/pull/25) で generator 先頭の活性値を追加。GPU 内部層と Attention は対象外 |
-| 9 | 全体回帰、配布物、実機・研究評価 | [PR #25](https://github.com/tstyr/rvc-realtime/pull/25) と [検証マトリクス](debug-validation.md)。Windows CPU の 4 モードを計測。実声、RX 7600 での最終実行、30 分の安定性は未確認 |
+| 9 | 全体回帰、配布物、実機・研究評価 | [PR #25](https://github.com/tstyr/rvc-realtime/pull/25) と [検証マトリクス](debug-validation.md)。Windows CPU と RX 7600 の 4 モードを計測。RX 7600 の 30 分で期限超過と入力破棄は 0 件。実声とゲーム併用は未確認 |
+
+[PR #26](https://github.com/tstyr/rvc-realtime/pull/26) で DirectML の初期化と確保エラーを改善し、[PR #27](https://github.com/tstyr/rvc-realtime/pull/27) で既定 GPU の選択を更新しました。[PR #28](https://github.com/tstyr/rvc-realtime/pull/28) では再変換のチャンク・コンテキストの上書き、話声・歌声の分析窓、LPC のピークの強さを追加しました。
 
 ## 既存修正の統合
 
