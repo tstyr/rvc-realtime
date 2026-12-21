@@ -205,6 +205,14 @@ const en = {
   medianError: "Median absolute shift error",
   octaveCandidates: "Possible one-octave errors",
   outputConditionError: "Median absolute output versus conditioning error",
+  vibratoTitle: "Compare vibrato",
+  vibratoGuide:
+    "Uses the longest shared voiced span in the 1.5 s window around the cursor. Depth is peak to peak. Weak or irregular pitch modulation is left unavailable.",
+  vibratoUnavailable: "Align the WAVs and select a window with at least 0.8 s of shared voicing.",
+  vibratoSource: "F0 source",
+  vibratoRate: "Rate and period",
+  vibratoDepth: "Depth",
+  vibratoFit: "Periodic fit",
   alignedLimits:
     "The time axis starts at the input WAV. Positive delay means the output arrives later. Auto alignment estimates one offset within ±1 s using the level envelope. Error statistics use matched voiced frames. Gaps and padding are excluded.",
   back: "Back to menu",
@@ -484,6 +492,14 @@ const ja: typeof en = {
   medianError: "シフト誤差の絶対値の中央値",
   octaveCandidates: "1 オクターブ誤りの候補",
   outputConditionError: "出力と合成条件の絶対誤差の中央値",
+  vibratoTitle: "ビブラート比較",
+  vibratoGuide:
+    "カーソル周辺 1.5 秒で両方に共通する最長の有声区間を使います。深さは山から谷までの幅です。弱い揺れや不規則な揺れは欠測にします。",
+  vibratoUnavailable: "WAV を同期し、両方が 0.8 秒以上連続して有声の区間を選んでください。",
+  vibratoSource: "F0 の系列",
+  vibratoRate: "周波数と周期",
+  vibratoDepth: "深さ",
+  vibratoFit: "周期成分の割合",
   alignedLimits:
     "横軸は入力 WAV の先頭が 0 秒です。正の遅れは出力が後に現れることを示します。自動同期は音量包絡から ±1 秒内で単一のずれを推定します。誤差は対応する有声フレームから求め、欠測とパディングを除外します。",
   back: "メニューへ戻る",
