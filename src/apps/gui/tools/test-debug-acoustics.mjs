@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  alignedOutput,
+  captureTracks,
+  decodePitchCapture,
+  estimateAlignment,
+  pitchError,
+} from "../src/views/debug/acoustics/alignment.ts";
 import { pitchTrack, spectrogram, waveformLevels } from "../src/views/debug/acoustics/analysis.ts";
 import { decodeWave, downsample } from "../src/views/debug/acoustics/wav.ts";
 
@@ -12,6 +19,154 @@ function tone(rate, hz, seconds, amplitude = 1) {
     ),
   };
 }
+
+function modulatedTone(rate, hz, delay, events, gain = 0.5) {
+  return {
+    rate,
+    samples: Float32Array.from({ length: rate * 4 }, (_, i) => {
+      const time = i / rate - delay;
+      const energy = events.reduce(
+        (sum, [center, width]) => sum + Math.max(0, 1 - Math.abs(time - center) / width) ** 2,
+        0,
+      );
+      return gain * energy * Math.sin(2 * Math.PI * hz * time);
+    }),
+  };
+}
+
+test("level envelope alignment follows delays in either direction across pitch, gain, and rate changes", () => {
+  const events = [
+    [0.62, 0.11],
+    [1.04, 0.21],
+    [1.59, 0.13],
+    [2.26, 0.24],
+    [3, 0.19],
+  ];
+  const input = modulatedTone(16000, 170, 0, events);
+  for (const delay of [0.23, -0.13]) {
+    const output = modulatedTone(48000, 340, delay, events, 0.3);
+    const alignment = estimateAlignment(input, output);
+    assert.equal(alignment.reliable, true);
+    assert(Math.abs(alignment.lagMs - 1000 * delay) <= 10);
+    assert(alignment.correlation > 0.9);
+  }
+});
+
+test("constant tones, repeatable ambiguous peaks, and search bounds are not accepted as alignment", () => {
+  assert.equal(estimateAlignment(tone(16000, 100, 4), tone(16000, 120, 4)), null);
+  const events = Array.from({ length: 15 }, (_, i) => [0.12 + 0.25 * i, 0.055]);
+  const a = modulatedTone(16000, 150, 0, events);
+  const b = modulatedTone(16000, 300, 0.2, events);
+  assert.equal(estimateAlignment(a, b).reliable, false);
+  const irregular = [
+    [0.44, 0.11],
+    [0.92, 0.21],
+    [1.4, 0.08],
+    [2.1, 0.24],
+    [2.76, 0.2],
+  ];
+  assert.equal(
+    estimateAlignment(modulatedTone(16000, 150, 0, irregular), modulatedTone(16000, 300, 1, irregular))
+      .reliable,
+    false,
+  );
+});
+
+function pitchFixture() {
+  return {
+    schema_version: 1,
+    context: { settings: { model: { pitch_shift: 12 } } },
+    samples: [
+      {
+        type: "sample",
+        session_id: 2,
+        snapshot: {
+          channel: "pitch",
+          block_id: 1,
+          pitch: {
+            sample_rate: 16000,
+            hop_samples: 160,
+            chunk: 1,
+            rmvpe_first_sample: -160,
+            conditioning_first_sample: 0,
+            synth_tail_first_sample: 160,
+            frames: [
+              [170, 340, 72],
+              [180, 360, 74],
+              [190, 380, 77],
+            ],
+          },
+        },
+      },
+      {
+        type: "sample",
+        session_id: 2,
+        snapshot: {
+          channel: "pitch",
+          block_id: 2,
+          pitch: {
+            sample_rate: 16000,
+            hop_samples: 160,
+            chunk: 2,
+            rmvpe_first_sample: 160,
+            conditioning_first_sample: 160,
+            synth_tail_first_sample: 640,
+            frames: [
+              [200, 400, 80],
+              [210, 420, 83],
+            ],
+          },
+        },
+      },
+    ],
+  };
+}
+
+const traceBytes = (file) => new TextEncoder().encode(JSON.stringify(file)).buffer;
+
+test("F0 JSON uses both sample positions, masks padding and gaps, and preserves the synthesis tail", () => {
+  const trace = decodePitchCapture(traceBytes(pitchFixture()));
+  const reference = { f0_hz: new Float32Array(5), window_ms: 0, hop_ms: 10 };
+  const frames = captureTracks(trace, reference, 0);
+  assert.equal(trace.shift, 12);
+  assert.deepEqual(Array.from(frames.rmvpe), [180, 190, 210, NaN, NaN]);
+  assert.deepEqual(Array.from(frames.conditioning), [340, 360, 380, NaN, NaN]);
+  assert.deepEqual(Array.from(frames.coarse), [72, 74, 77, NaN, NaN]);
+  assert.deepEqual(Array.from(captureTracks(trace, reference, 10).conditioning), [360, 380, NaN, NaN, NaN]);
+});
+
+test("rejects malformed F0 captures and mixed sessions", () => {
+  for (const corrupt of [
+    (f) => f.schema_version++,
+    (f) => f.samples[1].session_id++,
+    (f) => f.samples[1].snapshot.pitch.hop_samples++,
+    (f) => {
+      f.samples[0].snapshot.pitch.frames[0][2] = -1;
+    },
+    (f) => {
+      f.context.settings.model.pitch_shift = "12";
+    },
+  ]) {
+    const file = pitchFixture();
+    corrupt(file);
+    assert.throws(() => decodePitchCapture(traceBytes(file)));
+  }
+});
+
+test("F0 error excludes missing and unvoiced pitch values while tracking voicing and octave candidates", () => {
+  const input = { f0_hz: Float32Array.of(200, 200, 0, 220, 0, 140), window_ms: 35, hop_ms: 10 };
+  const output = { f0_hz: Float32Array.of(0, 400, 800, 0, 0, 280), window_ms: 35, hop_ms: 10 };
+  const aligned = alignedOutput(input, output, 10);
+  assert.deepEqual(Array.from(aligned), [400, 800, 0, 0, 280, NaN]);
+  assert.deepEqual(pitchError(input.f0_hz, aligned, 12), {
+    compared: 5,
+    voiced: 2,
+    voicingAgreement: 60,
+    median: 600,
+    p95: 1200,
+    octaves: 1,
+  });
+});
 
 function pcm16(wave) {
   const bytes = new ArrayBuffer(44 + 2 * wave.samples.length);
