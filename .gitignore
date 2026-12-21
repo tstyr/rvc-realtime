@@ -7,6 +7,19 @@ target-*/
 # ビルドに使う外部の道具 (llvm-mingw など)
 /sdk/
 
+# ローカルのモデル、録音、設定、ログと検証成果物
+/.local/
+/test-data/
+/benchmarks/results/
+*.pth
+*.pt
+*.index
+*.onnx
+*.wav
+*.log
+.env
+.env.*
+
 # OS が作るファイル
 .DS_Store
 ._*
