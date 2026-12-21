@@ -248,7 +248,7 @@ class Synth {
     if (ck.at(root).kind != pth::Kind::Dict) throw std::runtime_error("checkpoint root is not a dict");
     wd_ = ck.get(root, "weight");
     const int cfg = ck.get(root, "config");
-    if (wd_ < 0 || cfg < 0 || ck.at(cfg).kind != pth::Kind::List || ck.at(cfg).items.size() != 18)
+    if (wd_ < 0 || cfg < 0 || ck.at(cfg).kind != pth::Kind::List)
       throw std::runtime_error("not an RVC inference checkpoint (weight/config missing)");
     const int ver = ck.get(root, "version");
     if (ver < 0 || ck.at(ver).kind != pth::Kind::Str || ck.at(ver).s != "v2")
@@ -258,6 +258,20 @@ class Synth {
     if (f0v != 0 && f0v != 1) throw std::runtime_error("unsupported 'f0' flag (expected 0 or 1)");
     has_f0 = f0v == 1;
     const auto& c = ck.at(cfg).items;
+    if (c.size() == 19) {
+      // Legacy WebUI exports put the feature dimension before the sample rate.
+      const auto& channels = ck.at(c[17]);
+      const int embedder = ck.get(root, "embedder_name");
+      const int layer = ck.get(root, "embedder_output_layer");
+      if (channels.kind != pth::Kind::Int || channels.i != 768 || embedder < 0 || layer < 0 ||
+          ck.at(embedder).kind != pth::Kind::Str || ck.at(layer).kind != pth::Kind::Int || ck.at(layer).i != 12)
+        throw std::runtime_error("legacy RVC config requires 768 features from ContentVec layer 12");
+      const std::string& name = ck.at(embedder).s;
+      if (name != "contentvec" && name != "contentvec768" && name != "hubert_base")
+        throw std::runtime_error("legacy RVC config uses an unsupported feature extractor");
+    } else if (c.size() != 18) {
+      throw std::runtime_error("unsupported RVC config length (expected 18 or 19 fields)");
+    }
     inter = as_int(ck, c[2]);
     hidden = as_int(ck, c[3]);
     filter = as_int(ck, c[4]);
@@ -271,8 +285,8 @@ class Synth {
     up_init = as_int(ck, c[13]);
     up_k = as_ints(ck, c[14]);
     gin = as_int(ck, c[16]);
-    const int srh = c[17];
-    // config[17] is the sampling rate in Hz (official extract_small_model); some exporters store "32k" style text
+    const int srh = c.back();
+    // The sample rate is last. Some exporters store "32k" style text.
     if (ck.at(srh).kind == pth::Kind::Int) {
       sr = int(ck.at(srh).i);
     } else if (ck.at(srh).kind == pth::Kind::Str) {

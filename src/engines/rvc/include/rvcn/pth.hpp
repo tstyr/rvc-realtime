@@ -254,11 +254,14 @@ class Checkpoint {
       return s;
     }
     void push_global(const std::string& mod, const std::string& name) {
+      // Some RVC checkpoints retain typing.OrderedDict in state-dict metadata.
+      // Accept it as a reference only. The reducer handles collections.OrderedDict.
       static const char* const allowed[] = {
           "collections OrderedDict",    "torch._utils _rebuild_tensor_v2", "torch._utils _rebuild_parameter",
           "torch HalfStorage",          "torch FloatStorage",              "torch DoubleStorage",
           "torch LongStorage",          "torch IntStorage",                "torch ShortStorage",
-          "torch CharStorage",          "torch ByteStorage",               "torch BoolStorage"};
+          "torch CharStorage",          "torch ByteStorage",               "torch BoolStorage",
+          "typing OrderedDict"};
       const std::string full = mod + " " + name;
       bool ok = false;
       for (const char* a : allowed) ok = ok || full == a;
