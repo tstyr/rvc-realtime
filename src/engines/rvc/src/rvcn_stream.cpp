@@ -31,6 +31,7 @@
 extern "C" int rvcn_directml_create(const rvcn_backend_params*, rvcn_backend_instance*, char*, size_t);
 void rvcn_directml_copy_f0(const void*, int64_t, rvcn_f0_snapshot&);
 bool rvcn_directml_copy_features(const void*, int64_t, rvcn_feature_snapshot&);
+int rvcn_directml_process_features(void*, const float*, const float*, float*, double*, char*, size_t);
 #endif
 #ifdef RVCN_WITH_METAL
 extern "C" int rvcn_metal_create(const rvcn_backend_params*, rvcn_backend_instance*, char*, size_t);
@@ -60,10 +61,11 @@ struct CpuBackend {
   std::unique_ptr<rvcn::Pipeline> pipe;
 };
 
-int cpu_process(void* self, const float* window, float* out, double* times, char* err, size_t errn) {
+int cpu_process_features(void* self, const float* window, const float* feature, float* out,
+                         double* times, char* err, size_t errn) {
   auto* b = static_cast<CpuBackend*>(self);
   try {
-    b->pipe->process_window(window, out);
+    b->pipe->process_window(window, out, nullptr, nullptr, feature);
     times[0] = b->pipe->ms_hubert;
     times[1] = b->pipe->ms_f0;
     times[2] = b->pipe->ms_synth;
@@ -75,6 +77,9 @@ int cpu_process(void* self, const float* window, float* out, double* times, char
     std::snprintf(err, errn, "unknown exception");
   }
   return RVCN_ERR_RUNTIME;
+}
+int cpu_process(void* self, const float* window, float* out, double* times, char* err, size_t errn) {
+  return cpu_process_features(self, window, nullptr, out, times, err, errn);
 }
 int cpu_reset(void* self, char*, size_t) {
   static_cast<CpuBackend*>(self)->pipe->reset();
@@ -271,6 +276,15 @@ struct rvcn_stream {
   double index_ms = 0, resample_ms = 0;
   // sample-rate conversion and queues
   rvcn::Resampler rs_in, rs_out;
+  struct FeatureInput {
+    rvcn::Resampler resampler;
+    std::vector<float> temp, chunk, window;
+    FeatureInput(int rate, size_t block_size, size_t window_size, size_t piece)
+        : resampler(rate, 16000), temp(resampler.max_out(piece)), chunk(block_size), window(window_size) {
+      resampler.reserve(piece);
+    }
+  };
+  std::unique_ptr<FeatureInput> feature;
   std::vector<float> tmp16;  // one piece of converted input
   std::vector<float> blk;    // the chunk being collected (16 kHz)
   size_t fill = 0;
@@ -335,6 +349,7 @@ void clear_state(rvcn_stream* s) {
   std::fill(s->carry.begin(), s->carry.end(), 0.f);
   s->rs_in.reset();
   s->rs_out.reset();
+  s->feature.reset();
   s->fill = 0;
   s->oq_head = s->oq_tail = 0;
   s->marks.clear();
@@ -368,7 +383,21 @@ int run_chunk(rvcn_stream* s) {
   s->fill = 0;
   char err[512] = "";
   double tm[4] = {0, 0, 0, 0};
-  const int r = s->be.process_window(s->be.self, s->win.data(), s->model_out.data(), tm, err, sizeof err);
+  int r;
+  if (auto& feature = s->feature) {
+    std::memmove(feature->window.data(), feature->window.data() + B, sizeof(float) * (W - B));
+    std::memcpy(feature->window.data() + (W - B), feature->chunk.data(), sizeof(float) * B);
+#ifdef RVCN_WITH_DIRECTML
+    if (s->info.backend == RVCN_BACKEND_DIRECTML)
+      r = rvcn_directml_process_features(s->be.self, s->win.data(), feature->window.data(),
+                                         s->model_out.data(), tm, err, sizeof err);
+    else
+#endif
+      r = cpu_process_features(s->be.self, s->win.data(), feature->window.data(),
+                                s->model_out.data(), tm, err, sizeof err);
+  } else {
+    r = s->be.process_window(s->be.self, s->win.data(), s->model_out.data(), tm, err, sizeof err);
+  }
   if (r != RVCN_OK) {
     seterr(err[0] ? err : "backend failure");
     return r;
@@ -440,12 +469,18 @@ int run_chunk(rvcn_stream* s) {
 }
 
 // Accepts n input samples, converting every chunk they complete.
-int feed(rvcn_stream* s, const float* in, size_t n) {
+int feed(rvcn_stream* s, const float* in, size_t n, const float* feature_in = nullptr) {
   const size_t B = size_t(s->block);
+  auto* feature = s->feature.get();
+  if (feature && !feature_in) feature_in = in;  // the flush pads both lanes with the same zeros
   if (s->rs_in.identity()) {
     while (n > 0) {
       const size_t take = std::min(n, B - s->fill);
       std::memcpy(s->blk.data() + s->fill, in, sizeof(float) * take);
+      if (feature) {
+        std::memcpy(feature->chunk.data() + s->fill, feature_in, sizeof(float) * take);
+        feature_in += take;
+      }
       s->fill += take;
       in += take;
       n -= take;
@@ -461,6 +496,14 @@ int feed(rvcn_stream* s, const float* in, size_t n) {
     const size_t take = std::min(n, kPiece);
     const double t0 = rvcn::now_ms();
     const size_t k = s->rs_in.process(in, take, s->tmp16.data());
+    if (feature) {
+      const size_t fk = feature->resampler.process(feature_in, take, feature->temp.data());
+      if (fk != k) {
+        seterr("feature resampler is not aligned with model input");
+        return RVCN_ERR_RUNTIME;
+      }
+      feature_in += take;
+    }
     s->rs_in_acc += rvcn::now_ms() - t0;
     in += take;
     n -= take;
@@ -468,6 +511,8 @@ int feed(rvcn_stream* s, const float* in, size_t n) {
     for (size_t done = 0; done < k;) {
       const size_t c = std::min(k - done, B - s->fill);
       std::memcpy(s->blk.data() + s->fill, s->tmp16.data() + done, sizeof(float) * c);
+      if (feature)
+        std::memcpy(feature->chunk.data() + s->fill, feature->temp.data() + done, sizeof(float) * c);
       s->fill += c;
       done += c;
       if (s->fill == B) {
@@ -721,20 +766,51 @@ int rvcn_stream_get_info(const rvcn_stream* s, rvcn_stream_info* info) {
   return RVCN_OK;
 }
 
-int rvcn_stream_process(rvcn_stream* s, const float* in, int32_t n_in, float* out, int32_t cap, int32_t* n_out) {
+static int process_audio(rvcn_stream* s, const float* in, const float* feature, int32_t n_in,
+                         float* out, int32_t cap, int32_t* n_out) {
   if (n_out) *n_out = 0;
   if (!s || n_in < 0 || cap < 0 || (n_in > 0 && !in) || (cap > 0 && !out)) {
     seterr("rvcn_stream_process: invalid argument (NULL stream, negative count, or NULL buffer with a non-zero count)");
     return RVCN_ERR_ARG;
   }
   return guard(RVCN_ERR_RUNTIME, [&] {
+    if (feature && n_in && !s->feature) {
+      if (s->in_total != 0) {
+        seterr("feature input must start with a fresh stream");
+        return int(RVCN_ERR_ARG);
+      }
+      if (s->info.backend != RVCN_BACKEND_CPU && s->info.backend != RVCN_BACKEND_DIRECTML) {
+        seterr("feature input requires CPU or DirectML");
+        return int(RVCN_ERR_UNSUPPORTED);
+      }
+      s->feature = std::make_unique<rvcn_stream::FeatureInput>(
+          s->info.in_sample_rate, size_t(s->block), size_t(s->window), kPiece);
+    }
+    if (n_in && s->feature && !feature) {
+      seterr("feature input is required until reset");
+      return int(RVCN_ERR_ARG);
+    }
     if (n_in > 0) s->flush_target = -1;
-    const int r = feed(s, in, size_t(n_in));
+    const int r = feed(s, in, size_t(n_in), feature);
     if (r != RVCN_OK) return r;
     const int32_t n = deliver(s, out, cap);
     if (n_out) *n_out = n;
     return int(RVCN_OK);
   });
+}
+
+int rvcn_stream_process(rvcn_stream* s, const float* in, int32_t n_in, float* out, int32_t cap, int32_t* n_out) {
+  return process_audio(s, in, nullptr, n_in, out, cap, n_out);
+}
+
+int rvcn_stream_process_features(rvcn_stream* s, const float* in, const float* feature, int32_t n_in,
+                                  float* out, int32_t cap, int32_t* n_out) {
+  if (n_in > 0 && !feature) {
+    if (n_out) *n_out = 0;
+    seterr("missing HuBERT input");
+    return RVCN_ERR_ARG;
+  }
+  return process_audio(s, in, feature, n_in, out, cap, n_out);
 }
 
 int rvcn_stream_flush(rvcn_stream* s, float* out, int32_t cap, int32_t* n_out) {

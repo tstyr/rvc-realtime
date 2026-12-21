@@ -527,3 +527,5 @@ F0 採取未指定・F0 なし・有効フレームなしの場合は `f0_trace`
 - 最初の `view` はスキーマ版 1、設定世代、INDEX ハッシュと版、IVF の構成、標本シード、PCA 寄与率と `points` を含みます。各点は `[物理行, ID, IVF リスト, リスト長, PCA 座標, 重心の PCA 座標]` です。
 - `{"row":0,"centroid":true}` で検索を要求します。`selection` の各 `hits` は `[物理行, ID, IVF リスト, 二乗 L2, 重み, PCA 座標]` です。応答にはクエリと重み付き平均の投影座標を含みます。
 - 1 接続で保留できる検索は 1 件、解析初期化は最長 120 秒、接続は最長 15 分です。切断と設定世代の変更で終了します。
+
+`debug/capabilities.replay_formant` が true のとき、`options.formant_shift` に -3〜+3 を半音相当で指定できます。0 または省略は従来の変換経路です。CPU と DirectML の HuBERT 入力に適用し、マニフェストに `formant_shift` と前処理時間 `formant_ms` を記録します。

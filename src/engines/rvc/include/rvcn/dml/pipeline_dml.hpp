@@ -614,7 +614,8 @@ class DmlSinglePipeline {
   }
 
   // rnd: [Tf][inter] as for the CPU pipeline; noise: [Td*upp]
-  void process_window(SingleBackend& be, const float* window, float* out, const float* rnd = nullptr, const float* noise = nullptr) {
+  void process_window(SingleBackend& be, const float* window, float* out, const float* rnd = nullptr,
+                      const float* noise = nullptr, const float* hubert_window = nullptr) {
     const double t0 = now_ms();
     if (has_f0) rmvpe_->compute_mel(window + (opt.window_samples - f0_samples));
     if (!rnd) {
@@ -629,7 +630,7 @@ class DmlSinglePipeline {
     for (int t = 0; t < Tf; ++t)
       for (int c = 0; c < C; ++c) rnd_t_[size_t(c) * Tf + t] = rnd[size_t(t) * C + c];
     shift_ = float(std::pow(2.0, opt.pitch / 12.0));
-    ptrs_[U_WAVE] = window;
+    ptrs_[U_WAVE] = hubert_window ? hubert_window : window;
     ptrs_[U_MEL] = has_f0 ? rmvpe_->mel() : nullptr;
     ptrs_[U_SHIFT] = has_f0 ? &shift_ : nullptr;
     ptrs_[U_NOISE] = has_f0 ? noise : nullptr;

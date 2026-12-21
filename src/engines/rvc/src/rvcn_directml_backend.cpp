@@ -71,15 +71,19 @@ int guarded(int code, char* err, size_t errn, F&& f) noexcept {
   return code;
 }
 
-int d_process(void* self, const float* window, float* out, double* times, char* err, size_t errn) {
+int d_process_impl(void* self, const float* window, const float* feature, float* out,
+                   double* times, char* err, size_t errn) {
   auto* b = static_cast<DirectmlBackend*>(self);
   return guarded(RVCN_ERR_RUNTIME, err, errn, [&] {
-    b->sp->process_window(*b->be, window, out);
+    b->sp->process_window(*b->be, window, out, nullptr, nullptr, feature);
     b->be->prepare();  // record-once: nothing to do after the first time
     times[0] = times[1] = times[2] = 0;  // one graph: no per-stage times
     times[3] = b->sp->index_mode ? b->sp->ms_index : 0;
     return int(RVCN_OK);
   });
+}
+int d_process(void* self, const float* window, float* out, double* times, char* err, size_t errn) {
+  return d_process_impl(self, window, nullptr, out, times, err, errn);
 }
 int d_reset(void* self, char* err, size_t errn) {
   auto* b = static_cast<DirectmlBackend*>(self);
@@ -110,6 +114,11 @@ void d_destroy(void* self) {
   }
 }
 }  // namespace
+
+int rvcn_directml_process_features(void* self, const float* window, const float* feature, float* out,
+                                   double* times, char* err, size_t errn) {
+  return d_process_impl(self, window, feature, out, times, err, errn);
+}
 
 void rvcn_directml_copy_f0(const void* self, int64_t window_start, rvcn_f0_snapshot& out) {
   const auto& pipe = *static_cast<const DirectmlBackend*>(self)->sp;

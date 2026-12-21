@@ -273,6 +273,15 @@ unsafe extern "C" {
         n_out: *mut i32,
     ) -> i32;
     pub fn rvcn_stream_flush(s: *mut rvcn_stream, out: *mut f32, cap: i32, n_out: *mut i32) -> i32;
+    pub fn rvcn_stream_process_features(
+        s: *mut rvcn_stream,
+        raw: *const f32,
+        hubert: *const f32,
+        n_in: i32,
+        out: *mut f32,
+        cap: i32,
+        n_out: *mut i32,
+    ) -> i32;
     pub fn rvcn_stream_flush_step(s: *mut rvcn_stream, done: *mut i32) -> i32;
     pub fn rvcn_stream_output_bound(s: *const rvcn_stream, n_in: i64) -> i64;
     pub fn rvcn_stream_get_position(s: *const rvcn_stream, pos: *mut rvcn_stream_position) -> i32;

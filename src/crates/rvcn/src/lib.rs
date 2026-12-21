@@ -769,6 +769,21 @@ impl Engine {
     /// たまっていなければ空)。次の呼び出しまで有効。入力で完成したチャンクはすべてこの呼び出しの中で変換するので、
     /// 呼び出しの時間は完成したチャンク数に比例する。1 チャンク以下ずつ渡す使い方では確保は行わない。
     pub fn process(&mut self, input: &[f32]) -> Result<&[f32]> {
+        self.process_lanes(input, None)
+    }
+
+    /// CPU/DirectML: use a second, time-aligned input for HuBERT while using raw samples for RMVPE.
+    /// Start with a fresh stream and supply both lanes until reset.
+    pub fn process_with_features(&mut self, raw: &[f32], hubert: &[f32]) -> Result<&[f32]> {
+        if raw.len() != hubert.len() {
+            return Err(Error::Argument(
+                "raw and HuBERT lanes must have the same length".into(),
+            ));
+        }
+        self.process_lanes(raw, Some(hubert))
+    }
+
+    fn process_lanes(&mut self, input: &[f32], hubert: Option<&[f32]>) -> Result<&[f32]> {
         let n_in = Self::len_i32(input.len(), "input")?;
         let bound = self.output_bound(input.len());
         let cap = Self::len_i32(bound, "output")?;
@@ -776,14 +791,26 @@ impl Engine {
         let mut n_out = 0i32;
         // SAFETY: raw は有効。input は n_in 個、out は cap 個の長さ。&mut self で排他。
         let code = unsafe {
-            sys::rvcn_stream_process(
-                self.raw.as_ptr(),
-                input.as_ptr(),
-                n_in,
-                self.out.as_mut_ptr(),
-                cap,
-                &mut n_out,
-            )
+            if let Some(hubert) = hubert {
+                sys::rvcn_stream_process_features(
+                    self.raw.as_ptr(),
+                    input.as_ptr(),
+                    hubert.as_ptr(),
+                    n_in,
+                    self.out.as_mut_ptr(),
+                    cap,
+                    &mut n_out,
+                )
+            } else {
+                sys::rvcn_stream_process(
+                    self.raw.as_ptr(),
+                    input.as_ptr(),
+                    n_in,
+                    self.out.as_mut_ptr(),
+                    cap,
+                    &mut n_out,
+                )
+            }
         };
         if code != sys::RVCN_OK {
             self.out.clear();

@@ -6,9 +6,9 @@
 | 1 | デバッグメニュー、能力の取得、採取と解除 | [PR #11](https://github.com/tstyr/rvc-realtime/pull/11) の [CPU CI](https://github.com/tstyr/rvc-realtime/actions/runs/50817178552)・[Windows build](https://github.com/tstyr/rvc-realtime/actions/runs/50817178345) が成功 |
 | 2 | 推論速度、音声バッファ、F0 比較 | [PR #12](https://github.com/tstyr/rvc-realtime/pull/12) で処理時間・キューの時系列と段別時間を実装。[PR #14](https://github.com/tstyr/rvc-realtime/pull/14) で CPU / DirectML の実推論 F0 採取とエクスポートを追加。[PR #15](https://github.com/tstyr/rvc-realtime/pull/15) で同一変換の WAV と保存済み F0 の照合を実装。ライブ波形の同時採取とビブラート比較は未対応 |
 | 3 | スペクトログラム、フォルマント追跡、リプレイ | [PR #13](https://github.com/tstyr/rvc-realtime/pull/13) でローカル WAV の解析と A/B 再生を実装。[PR #16](https://github.com/tstyr/rvc-realtime/pull/16) で CPU / DirectML のオフライン再変換を追加。ライブ録音と実験履歴の管理は未対応 |
-| 4 | INDEX Explorer | 登録済み INDEX の PCA、点／重心の実次元近傍検索、混合・保護の試算を実装。実入力の特徴と検索の接続は後続 |
-| 5 | HuBERT 特徴量、モデル間比較、実験管理 | CPU と INDEX 有効の DirectML で実推論の特徴量・ヒットを採取。再変換時のモデル選択、同一 WAV の対応フレーム比較、メタデータ履歴を追加。共有 PCA と実験評価の管理は後続 |
-| 6 | 手動フォルマント前処理 | 未着手 |
+| 4 | INDEX Explorer | [PR #18](https://github.com/tstyr/rvc-realtime/pull/18)。登録済み INDEX の PCA、点／重心の実次元近傍検索、混合・保護の試算を実装。Windows で描画、検索距離、正規化重み、JSON 保存を確認 |
+| 5 | HuBERT 特徴量、モデル間比較、実験管理 | [PR #19](https://github.com/tstyr/rvc-realtime/pull/19)。CPU と INDEX 有効の DirectML で実推論の特徴量・ヒットを採取。同一 WAV の対応フレーム比較、試行モデルの選択とメタデータ履歴を追加。共有 PCA と評価管理は未対応 |
+| 6 | 手動フォルマント前処理 | オフライン再変換で ±3 半音相当の手動入力、CPU／DirectML の RMVPE・HuBERT 入力分離、処理時間を実装。ライブ処理と実音声の品質評価は後続 |
 | 7 | 自動フォルマント最適化 | 未着手 |
 | 8 | レイヤー解析 | 未着手 |
 | 9 | 全体回帰、配布物、実機・研究評価 | 未着手 |

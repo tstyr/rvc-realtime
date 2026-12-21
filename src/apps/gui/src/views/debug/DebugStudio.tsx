@@ -270,6 +270,7 @@ export default function DebugStudio({ onClose }: { onClose: () => void }) {
             onBack={() => setChannel(null)}
             allowF0={capabilities?.replay_f0 === true}
             allowFeatures={capabilities?.replay_features === true}
+            allowFormant={capabilities?.replay_formant === true}
           />
         </Suspense>
       ) : channel === "alignedPitch" ? (
