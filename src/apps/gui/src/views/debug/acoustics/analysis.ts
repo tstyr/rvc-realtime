@@ -10,11 +10,15 @@ export interface Spectrogram {
   dbfs: Float32Array;
 }
 
+export type AcousticProfile = "speech" | "singing";
+
 export interface PitchTrack {
   hop_ms: number;
   window_ms: number;
+  max_f0_hz: number;
   f0_hz: Float32Array;
   formants_hz: Float32Array;
+  formants_prominence_db: Float32Array;
 }
 
 function level(amplitude: number): number {
@@ -100,6 +104,7 @@ function pitchAt(
   window: number,
   rate: number,
   difference: Float64Array,
+  maxF0: number,
 ): number {
   const lastLag = difference.length - 1;
   const comparisons = window - lastLag;
@@ -113,7 +118,7 @@ function pitchAt(
     cumulative += d;
     difference[lag] = cumulative > 0 ? (d * lag) / cumulative : 1;
   }
-  const firstLag = Math.ceil(rate / 500);
+  const firstLag = Math.ceil(rate / maxF0);
   for (let lag = firstLag; lag < lastLag; lag++) {
     if (difference[lag]! > 0.18) continue;
     while (lag < lastLag && difference[lag + 1]! < difference[lag]!) lag++;
@@ -127,13 +132,19 @@ function pitchAt(
   return 0;
 }
 
-export function pitchTrack(wave: Wave, includeFormants = true): PitchTrack {
+export function pitchTrack(
+  wave: Wave,
+  includeFormants = true,
+  profile: AcousticProfile = "speech",
+): PitchTrack {
   const { rate, samples } = wave;
   const hop = Math.round(rate * 0.01);
-  const window = Math.round(rate * 0.035);
+  const window = Math.round(rate * (profile === "singing" ? 0.05 : 0.035));
+  const max_f0_hz = profile === "singing" ? 700 : 500;
   const frames = 1 + Math.floor((samples.length - window) / hop);
   const f0_hz = new Float32Array(frames);
   const formants_hz = new Float32Array(includeFormants ? frames * 3 : 0);
+  const formants_prominence_db = new Float32Array(formants_hz.length);
   const difference = new Float64Array(Math.floor(rate / 60) + 1);
   const order = Math.round(rate / 1000) + 2;
   const spectrumBins = Math.floor(Math.min(4500, rate * 0.47) / 25) + 1;
@@ -154,7 +165,7 @@ export function pitchTrack(wave: Wave, includeFormants = true): PitchTrack {
   const envelope = new Float64Array(spectrumBins);
   for (let frame = 0; frame < frames; frame++) {
     const start = frame * hop;
-    const pitch = pitchAt(samples, start, window, rate, difference);
+    const pitch = pitchAt(samples, start, window, rate, difference, max_f0_hz);
     f0_hz[frame] = pitch;
     // Sparse harmonics and unvoiced frames make this LPC estimate unreliable.
     if (!includeFormants || pitch === 0 || pitch > 330) continue;
@@ -196,10 +207,20 @@ export function pitchTrack(wave: Wave, includeFormants = true): PitchTrack {
     for (let bin = 8; bin < spectrumBins - 3 && count < 3; bin++) {
       const peak = envelope[bin]!;
       if (bin - last < 6 || peak <= envelope[bin - 1]! || peak < envelope[bin + 1]!) continue;
-      if (peak - Math.min(envelope[bin - 3]!, envelope[bin + 3]!) < 0.6) continue;
-      formants_hz[frame * 3 + count++] = bin * 25;
+      const prominence = peak - Math.min(envelope[bin - 3]!, envelope[bin + 3]!);
+      if (prominence < 0.6) continue;
+      const offset = frame * 3 + count++;
+      formants_hz[offset] = bin * 25;
+      formants_prominence_db[offset] = prominence;
       last = bin;
     }
   }
-  return { hop_ms: (1000 * hop) / rate, window_ms: (1000 * window) / rate, f0_hz, formants_hz };
+  return {
+    hop_ms: (1000 * hop) / rate,
+    window_ms: (1000 * window) / rate,
+    max_f0_hz,
+    f0_hz,
+    formants_hz,
+    formants_prominence_db,
+  };
 }

@@ -13,6 +13,7 @@ export interface DebugCapabilities {
   replay_features?: boolean;
   replay_formant?: boolean;
   replay_processed_wave?: boolean;
+  replay_window?: boolean;
   replay_layers?: Partial<Record<"cpu" | "directml", number[]>>;
 }
 
@@ -22,6 +23,8 @@ export interface ReplayOptions {
   pitch_shift?: number;
   index_ratio?: number;
   protect?: number;
+  chunk_sec?: number;
+  context_sec?: number;
   formant_shift?: number;
   capture_f0?: boolean;
   capture_features?: boolean;

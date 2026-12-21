@@ -26,8 +26,12 @@ worker.onmessage = ({ data }: MessageEvent<AnalysisRequest>) => {
         transfer.push(spectrum.dbfs.buffer as ArrayBuffer);
         return { ...result, spectrum };
       }
-      const pitch = pitchTrack(source);
-      transfer.push(pitch.f0_hz.buffer as ArrayBuffer, pitch.formants_hz.buffer as ArrayBuffer);
+      const pitch = pitchTrack(source, true, data.profile);
+      transfer.push(
+        pitch.f0_hz.buffer as ArrayBuffer,
+        pitch.formants_hz.buffer as ArrayBuffer,
+        pitch.formants_prominence_db.buffer as ArrayBuffer,
+      );
       return { ...result, pitch };
     });
     const reply: AnalysisReply = { type: "analysis", outputs };

@@ -32,6 +32,8 @@ pub struct ReplayOptions {
     pub pitch_shift: Option<f64>,
     pub index_ratio: Option<f64>,
     pub protect: Option<f64>,
+    pub chunk_sec: Option<f64>,
+    pub context_sec: Option<f64>,
     pub formant_shift: Option<f64>,
     pub capture_f0: bool,
     pub capture_features: bool,
@@ -105,18 +107,30 @@ fn checksum(path: &Path, stop: &dyn Fn() -> bool) -> ServerCoreResult<String> {
         .map_err(|_| ServerCoreError::new("io", "could not read a replay model asset"))
 }
 
-fn apply_overrides(d: &mut Desired, options: ReplayOptions) {
+fn apply_overrides(d: &mut Desired, options: ReplayOptions) -> ServerCoreResult<()> {
     if let Some(backend) = options.backend {
         d.global.backend = backend;
     }
     let base = &d.model_settings;
+    let duration = |override_sec: Option<f64>, current: u32| {
+        override_sec
+            .map(|value| {
+                crate::settings::duration_centiseconds(value).ok_or_else(|| {
+                    ServerCoreError::invalid("replay durations must be multiples of 0.01 seconds")
+                })
+            })
+            .unwrap_or(Ok(current))
+    };
     d.model_settings = ModelSettings {
         pitch_shift: options.pitch_shift.unwrap_or(base.pitch_shift),
         index_ratio: options.index_ratio.unwrap_or(base.index_ratio),
         protect: options.protect.unwrap_or(base.protect),
+        chunk_cs: duration(options.chunk_sec, base.chunk_cs)?,
+        context_cs: duration(options.context_sec, base.context_cs)?,
         ..base.clone()
     };
     d.global.passthrough = false;
+    Ok(())
 }
 
 fn append_output(
@@ -223,7 +237,7 @@ impl ServerCore {
                 snapshot.model_settings = model.settings.clone();
                 snapshot.index_rev = model.has_index.then_some(model.index_rev);
             }
-            apply_overrides(&mut snapshot, options);
+            apply_overrides(&mut snapshot, options)?;
             snapshot.model_settings.validate(Some(model.n_speakers))?;
             if !matches!(snapshot.global.backend.as_str(), "cpu" | "directml") {
                 return Err(ServerCoreError::new(

@@ -308,4 +308,20 @@ test("LPC peaks follow the resonances of a deterministic synthetic vowel", () =>
   assert(Math.abs(analysis.f0_hz[12] - 120) < 0.5);
   const formants = analysis.formants_hz.slice(12 * 3, 13 * 3);
   formants.forEach((value, index) => assert(Math.abs(value - resonances[index][0]) < 75));
+  const strength = analysis.formants_prominence_db.slice(12 * 3, 13 * 3);
+  assert(strength.every((value) => value >= 0.6));
+});
+
+test("singing profile tracks high F0 without displaying unsupported formants", () => {
+  const rate = 12000;
+  const samples = Float32Array.from(
+    { length: rate / 2 },
+    (_, i) => 0.25 * Math.sin((2 * Math.PI * 560 * i) / rate),
+  );
+  const analysis = pitchTrack({ rate, samples }, true, "singing");
+  assert.equal(analysis.window_ms, 50);
+  assert.equal(analysis.max_f0_hz, 700);
+  assert(Math.abs(analysis.f0_hz[12] - 560) < 5);
+  assert(analysis.formants_hz.every((value) => value === 0));
+  assert(analysis.formants_prominence_db.every((value) => value === 0));
 });
