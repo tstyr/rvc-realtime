@@ -1,29 +1,14 @@
-# 配布物 (Linux / Windows / macOS) をビルドする。
-#   - v で始まるタグを push すると、3 つを作って、そのタグの下書きのリリースに載せる
-#   - 手動で起動すると、作るだけ (実行結果のページの Artifacts から取得できる。ログインが必要で、保存には期限がある)。
-#     起動するときに「リリースのタグ」を入れると、できたものを載せた下書きのリリースも作る
-# 下書きを公開すると、README からリンクしている https://github.com/w-okada/voice-changer/releases に出る。
-name: build
+name: Windows build
 
 on:
+  pull_request:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
-      linux:
-        description: Linux (x86-64)
-        type: boolean
-        default: true
-      windows:
-        description: Windows (x64)
-        type: boolean
-        default: true
-      macos:
-        description: macOS (Apple シリコン)
-        type: boolean
-        default: true
       release_tag:
-        description: リリースのタグ (例 v.3.0.0)。入れると、下書きのリリースを作って配布物を載せる。空なら作るだけ
+        description: リリースのタグ (例 v.3.0.0)。指定すると ZIP を下書きのリリースに載せる
         type: string
         default: ""
 
@@ -37,49 +22,20 @@ env:
   LLVM_MINGW_VERSION: "20240619"
 
 jobs:
-  linux:
-    if: ${{ github.event_name == 'push' || inputs.linux }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: OS のパッケージ (Tauri と ALSA の開発用ファイル、clang 18)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang-18 pkg-config libasound2-dev \
-            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
-      - name: Rust
-        run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal
-          rustup default "$RUST_VERSION"
-      - uses: pnpm/action-setup@v6
-        with:
-          version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      # TensorRT 版のプラグイン (librvcn_trt.so) は、NVIDIA の SDK が要るのでここでは作らない (CPU だけの配布物になる)
-      - name: ビルド
-        run: VCCLIENT_SKIP_TRT=1 bash tools/package/package_linux.sh
-      - uses: actions/upload-artifact@v7
-        with:
-          name: vcclient-linux-x86_64
-          path: dist-package/*.tar.gz
-          if-no-files-found: error
-
   windows:
-    if: ${{ github.event_name == 'push' || inputs.windows }}
-    # Linux から llvm-mingw でクロスビルドする
+    # 固定した llvm-mingw で Windows x64 用の配布物をクロスビルドする。
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: llvm-mingw
         run: |
           name=llvm-mingw-$LLVM_MINGW_VERSION-ucrt-ubuntu-20.04-x86_64
-          curl -fsSL -o /tmp/llvm-mingw.tar.xz \
+          curl -fsSL -o "$RUNNER_TEMP/llvm-mingw.tar.xz" \
             "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_VERSION/$name.tar.xz"
           mkdir -p "$RUNNER_TEMP/llvm-mingw"
-          tar -xJf /tmp/llvm-mingw.tar.xz -C "$RUNNER_TEMP/llvm-mingw"
+          tar -xJf "$RUNNER_TEMP/llvm-mingw.tar.xz" -C "$RUNNER_TEMP/llvm-mingw"
           echo "LLVM_MINGW=$RUNNER_TEMP/llvm-mingw/$name" >> "$GITHUB_ENV"
       - name: Rust
         run: |
@@ -99,50 +55,27 @@ jobs:
           name: vcclient-windows-x86_64
           path: dist-package/*.zip
           if-no-files-found: error
-
-  macos:
-    if: ${{ github.event_name == 'push' || inputs.macos }}
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v7
-      - name: Rust
-        run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal
-          rustup default "$RUST_VERSION"
-      - uses: pnpm/action-setup@v6
-        with:
-          version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: ビルド
-        run: bash tools/package/package_macos.sh
-      - uses: actions/upload-artifact@v7
-        with:
-          name: vcclient-macos-arm64
-          path: dist-package/*.zip
-          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   release:
-    if: ${{ (github.event_name == 'push' || inputs.release_tag != '') && !cancelled() && !contains(needs.*.result, 'failure') }}
-    needs: [linux, windows, macos]
+    if: ${{ (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') }}
+    needs: windows
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
+          name: vcclient-windows-x86_64
           path: artifacts
-          merge-multiple: true
       - name: 下書きのリリースを作る
         env:
           GH_TOKEN: ${{ github.token }}
-          # タグの push ではそのタグ、手動では入力されたタグ (無ければ、起動したコミットに作られる)
           TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
         run: |
-          ls -la artifacts
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            gh release create "$TAG" artifacts/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$TAG"
+            gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$TAG" -- "$TAG" artifacts/*.zip
           else
-            gh release create "$TAG" artifacts/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "$TAG"
+            gh release create --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "$TAG" -- "$TAG" artifacts/*.zip
           fi

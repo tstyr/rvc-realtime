@@ -202,8 +202,7 @@ vcclient-server --listen 0.0.0.0 --allow-lan --https
 
 必要な道具は、各スクリプトの先頭に書いてあります。
 
-GitHub Actions (`.github/workflows/build.yml`) でも、同じスクリプトで 3 つを作れます。`v` で始まるタグを push すると、3 つを作って
-下書きのリリースに載せます。手動でも起動できます。そのときは作るだけで、リリースのタグを入れたときだけ下書きのリリースに載せます。
+GitHub Actions の **Windows build** は、PR と `main` への push で Windows x64 の ZIP を作ります。手動で起動した場合も、実行結果の **Artifacts** から ZIP を取得できます。`v` で始まるタグを push するか、手動起動時に `release_tag` を指定すると、ZIP を下書きのリリースに載せます。
 
 ### Linux の TensorRT 用プラグイン
 
