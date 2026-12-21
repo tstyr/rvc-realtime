@@ -57,6 +57,8 @@ CPU と DirectML で、補間前の RMVPE 推定と合成に実際に渡した�
 
 ## オフライン再変換
 
-選択中のモデルを CPU または DirectML の専用ストリームに読み込み、有限長の WAV を終端まで変換します。バックエンド、ピッチ、INDEX 混合率、無声部の保護を試行ごとに指定できます。試聴、出力 WAV、再現用の JSON を追加しました。試行ごとの F0 採取と、入出力 WAV との同期比較を追加しました。ライブ録音と実験履歴の永続化は次の作業です。
+選択中のモデルを CPU または DirectML の専用ストリームに読み込み、有限長の WAV を終端まで変換します。バックエンド、ピッチ、INDEX 混合率、無声部の保護を試行ごとに指定できます。試聴、出力 WAV、再現用の JSON を追加しました。[PR #17](https://github.com/tstyr/rvc-realtime/pull/17) で、試行ごとの F0 採取、F0 JSON 保存、入出力 WAV との同期比較を追加しました。ライブ録音と実験履歴の永続化は次の作業です。
+
+再変換の採取は末尾補完時もチャンク単位で行い、入力の 10 ms 座標ごとに合成末尾を優先して保持します。ライブの F0 JSON に加え、保存した再変換 F0 を同期比較に再読込できます。合成データによる欠測・無声、座標、上限シフトの検査と、Windows 実機での結果を [PR #17 の検証欄](https://github.com/tstyr/rvc-realtime/pull/17) に記録します。
 
 モデルを指定しない状態で [CPU CI](https://github.com/tstyr/rvc-realtime/actions/runs/50835536887) のエンジンと Rust のテストが成功しました。Windows 向けのローカルテストでは server-core 40 件と HTTP / WebSocket ハーネス 8 件が成功しました。ハッシュ照合・Defender 確認済みの Windows ZIP で、CPU と RX 7600 の DirectML（INDEX あり）の再変換を実施しました。48 kHz の合成入力 45,123 サンプルに対し、公称遅延の 3,015 サンプルを含む 48,138 サンプルを出力しました。同じ CPU 条件の再実行は WAV がバイト単位で一致しました。ライブとの排他、中止、保存設定・音声経路の維持、ブラウザでの A/B 再生と WAV・JSON 保存を確認しました。実発話での聴感は未検証です。[PR #16 の検証欄](https://github.com/tstyr/rvc-realtime/pull/16)

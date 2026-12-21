@@ -83,9 +83,12 @@ function integer(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value);
 }
 
-function hz(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 10_000;
+function hz(value: unknown, maximum = 10_000): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= maximum;
 }
+
+// The synthesis condition can exceed the RMVPE estimate by 48 semitones (16×).
+const MAX_CONDITION_HZ = 40_000;
 
 function decodeReplayCapture(file: Record<string, unknown>): PitchCapture {
   const rate = file.wave_sample_rate;
@@ -125,7 +128,7 @@ function decodeReplayCapture(file: Record<string, unknown>): PitchCapture {
       !(frame[0] === null || hz(frame[0])) ||
       !(
         (frame[1] === null && frame[2] === null) ||
-        (hz(frame[1]) && integer(frame[2]) && frame[2] >= 0 && frame[2] <= 255)
+        (hz(frame[1], MAX_CONDITION_HZ) && integer(frame[2]) && frame[2] >= 0 && frame[2] <= 255)
       )
     )
       throw new Error("Invalid replay F0 frame");
@@ -200,7 +203,7 @@ export function decodePitchCapture(bytes: ArrayBuffer): PitchCapture {
         !Array.isArray(frame) ||
         frame.length !== 3 ||
         !hz(frame[0]) ||
-        !hz(frame[1]) ||
+        !hz(frame[1], MAX_CONDITION_HZ) ||
         !integer(frame[2]) ||
         frame[2] < 0 ||
         frame[2] > 255

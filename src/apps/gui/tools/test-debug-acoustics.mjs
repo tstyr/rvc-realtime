@@ -198,6 +198,13 @@ test("rejects replay F0 files with invalid geometry or inconsistent missing pitc
   }
 });
 
+test("the supported pitch shift may take synthesis conditioning beyond the input range", () => {
+  const file = replayPitchFixture();
+  file.pitch_shift = 48;
+  file.frames[0] = [1500, 24000, 255];
+  assert.equal(decodePitchCapture(traceBytes(file)).replay.frames[0][1], 24000);
+});
+
 test("F0 error excludes missing and unvoiced pitch values while tracking voicing and octave candidates", () => {
   const input = { f0_hz: Float32Array.of(200, 200, 0, 220, 0, 140), window_ms: 35, hop_ms: 10 };
   const output = { f0_hz: Float32Array.of(0, 400, 800, 0, 0, 280), window_ms: 35, hop_ms: 10 };
