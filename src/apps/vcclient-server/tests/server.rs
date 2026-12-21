@@ -30,7 +30,10 @@ fn assets() -> Option<PathBuf> {
 }
 
 fn data_dir(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("server-{name}-{}", std::process::id()))
+    let root = std::env::var_os("RVCN_TEST_TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
+    root.join(format!("server-{name}-{}", std::process::id()))
 }
 
 /// エンジンを動かすテストは 1 つずつ走らせる (処理時間の期限を見る検査があり、並走すると CPU の取り合いで落ちる)。

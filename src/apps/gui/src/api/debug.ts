@@ -26,8 +26,20 @@ export interface DebugTimings {
   p99_ms: number;
   max_ms: number;
   index_ms: number | null;
-  resample_ms: number;
+  resample_ms: number | null;
   deadline_misses: number;
+  stages?: {
+    noise_gate_ms: number | null;
+    hubert_ms: number | null;
+    f0_ms: number | null;
+    synth_ms: number | null;
+  } | null;
+}
+
+export interface DebugRingOccupancy {
+  frames: number;
+  capacity_frames: number;
+  sample_rate: number;
 }
 
 export interface DebugQueues {
@@ -40,6 +52,8 @@ export interface DebugQueues {
   device_output_underruns: number | null;
   monitor_underruns: number | null;
   monitor_overruns: number | null;
+  device_input?: DebugRingOccupancy | null;
+  device_output?: DebugRingOccupancy | null;
 }
 
 export interface DebugSample {
