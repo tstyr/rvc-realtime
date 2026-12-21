@@ -225,8 +225,8 @@ export function RangeSpectrumPlot({
       const max = (first.average.length - 1) * first.hzPerBin;
       graph.strokeStyle = getComputedStyle(element).getPropertyValue("--app-outline").trim();
       graph.strokeRect(left, margin, plotWidth, plotHeight);
-      graph.textAlign = "center";
       for (const tick of [0, 0.25, 0.5, 0.75, 1]) {
+        graph.textAlign = tick === 0 ? "left" : tick === 1 ? "right" : "center";
         const hz = Math.round(frequency(tick, max, logarithmic));
         graph.fillText(
           hz >= 1000 ? `${(hz / 1000).toFixed(1)} kHz` : `${hz} Hz`,
