@@ -31,6 +31,7 @@ use std::{
 };
 
 mod debug;
+mod replay;
 pub mod tls;
 
 #[derive(Clone, Debug)]
@@ -1688,6 +1689,7 @@ pub fn router(server_core: Arc<ServerCore>, cfg: ServerConfig, addr: SocketAddr)
         .route("/ws/audio", get(ws_audio))
         .route("/ws/events", get(ws_events))
         .route("/ws/debug", get(debug::capture))
+        .route("/ws/replay", get(replay::upgrade))
         .fallback(fallback)
         // 既定の本文上限 (アップロード以外): 1 MiB
         .layer(DefaultBodyLimit::max(1 << 20))

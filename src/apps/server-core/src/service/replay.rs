@@ -1,0 +1,351 @@
+//! An offline stream built from a read-only snapshot of the selected model and settings.
+use super::{Desired, EngineKey, ServerCore};
+use crate::{
+    ModelSettings, ServerCoreError, ServerCoreResult, SettingsView, SharedState,
+    fetch::sha256_file, noise_gate::NoiseGate,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+pub const MAX_REPLAY_SECONDS: usize = 30;
+const SEED: u64 = 42;
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReplayOptions {
+    pub backend: Option<String>,
+    pub pitch_shift: Option<f64>,
+    pub index_ratio: Option<f64>,
+    pub protect: Option<f64>,
+}
+
+#[derive(Clone, Copy, Default, Serialize)]
+pub struct ReplayProgress {
+    pub input_frames: usize,
+    pub processed_frames: usize,
+    pub engine_ready: bool,
+}
+
+#[derive(Serialize)]
+pub struct ReplayManifest {
+    pub schema_version: u32,
+    pub version: &'static str,
+    pub commit: Option<&'static str>,
+    pub started_unix_ms: u64,
+    pub elapsed_ms: f64,
+    pub process_ms: f64,
+    pub build_ms: f64,
+    pub seed: u64,
+    pub backend: &'static str,
+    pub description: String,
+    pub settings: SettingsView,
+    pub has_f0: bool,
+    pub index_revision: Option<u64>,
+    pub model_sha256: String,
+    pub index_sha256: Option<String>,
+    pub input_pcm_sha256: String,
+    pub sample_rate: u32,
+    pub input_frames: usize,
+    pub output_frames: usize,
+    pub latency_samples: usize,
+    pub chunks: u64,
+}
+
+pub struct ReplayResult {
+    pub manifest: ReplayManifest,
+    pub output: Vec<f32>,
+}
+
+struct ReplayLease<'a>(&'a AtomicBool);
+
+impl Drop for ReplayLease<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn conflict(message: &str) -> ServerCoreError {
+    ServerCoreError::new("conflict", message)
+}
+
+fn unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn valid_size(sample_rate: u32, frames: usize) -> bool {
+    (8_000..=192_000).contains(&sample_rate)
+        && sample_rate.is_multiple_of(100)
+        && frames > 0
+        && frames <= sample_rate as usize * MAX_REPLAY_SECONDS
+}
+
+fn checksum(path: &Path, stop: &dyn Fn() -> bool) -> ServerCoreResult<String> {
+    sha256_file(path, stop)
+        .map_err(|_| ServerCoreError::new("io", "could not read a replay model asset"))
+}
+
+fn apply_overrides(d: &mut Desired, options: ReplayOptions) {
+    if let Some(backend) = options.backend {
+        d.global.backend = backend;
+    }
+    let base = &d.model_settings;
+    d.model_settings = ModelSettings {
+        pitch_shift: options.pitch_shift.unwrap_or(base.pitch_shift),
+        index_ratio: options.index_ratio.unwrap_or(base.index_ratio),
+        protect: options.protect.unwrap_or(base.protect),
+        ..base.clone()
+    };
+    d.global.passthrough = false;
+}
+
+fn append_output(
+    output: &mut Vec<f32>,
+    block: &[f32],
+    limit: usize,
+    gate: &mut NoiseGate,
+    mute_after_ms: u32,
+    gain: f32,
+) -> ServerCoreResult<()> {
+    let start = output.len();
+    let count = block.len().min(limit.saturating_sub(start));
+    output.extend_from_slice(&block[..count]);
+    let added = &mut output[start..];
+    gate.process_output(added, mute_after_ms);
+    for sample in added {
+        if !sample.is_finite() {
+            return Err(ServerCoreError::new(
+                "engine",
+                "replay produced non-finite audio",
+            ));
+        }
+        *sample = (*sample * gain).clamp(-1.0, 1.0);
+    }
+    Ok(())
+}
+
+impl ServerCore {
+    /// Run on a dedicated, short-lived thread. Engine creation may set that thread's CPU affinity.
+    pub fn replay(
+        &self,
+        sample_rate: u32,
+        mut input: Vec<f32>,
+        options: ReplayOptions,
+        cancelled: impl Fn() -> bool,
+        progress: impl Fn(ReplayProgress),
+    ) -> ServerCoreResult<ReplayResult> {
+        if !valid_size(sample_rate, input.len()) {
+            return Err(ServerCoreError::invalid(
+                "invalid replay sample rate or duration",
+            ));
+        }
+        let mut digest = Sha256::new();
+        for &sample in &input {
+            if !sample.is_finite() || !(-1.0..=1.0).contains(&sample) {
+                return Err(ServerCoreError::invalid(
+                    "replay input must be finite normalized PCM",
+                ));
+            }
+            digest.update(sample.to_le_bytes());
+        }
+        let input_pcm_sha256 = format!("{:x}", digest.finalize());
+        let start = Instant::now();
+        let started_unix_ms = unix_ms();
+        let shared_models = self.shared_models.status();
+
+        let (snapshot, key, lease) = {
+            let _reset = self
+                .shared
+                .reset_lock
+                .try_lock()
+                .map_err(|_| conflict("a reset is active"))?;
+            let mut desired = self.shared.desired.lock().unwrap();
+            if cancelled() || desired.running || self.shared.replay_active.load(Ordering::Acquire) {
+                return Err(conflict("stop live conversion and any other replay first"));
+            }
+            let mut snapshot = desired.clone();
+            let id = snapshot
+                .model
+                .clone()
+                .ok_or_else(|| conflict("no model is selected"))?;
+            let model = self.shared.store.get(&id)?;
+            apply_overrides(&mut snapshot, options);
+            snapshot.model_settings.validate(Some(model.n_speakers))?;
+            if !matches!(snapshot.global.backend.as_str(), "cpu" | "directml") {
+                return Err(ServerCoreError::new(
+                    "unsupported",
+                    "replay supports CPU and DirectML",
+                ));
+            }
+            if shared_models.busy()
+                || shared_models.hubert.state != SharedState::Ready
+                || (model.has_f0 && shared_models.rmvpe.state != SharedState::Ready)
+            {
+                return Err(conflict("the shared models for replay are not ready"));
+            }
+            let key = EngineKey::for_model(&snapshot, &id);
+            self.shared.replay_active.store(true, Ordering::Release);
+            let lease = ReplayLease(&self.shared.replay_active);
+            // Free a cached live engine before allocating another GPU stream.
+            desired.engine_epoch += 1;
+            desired.generation += 1;
+            snapshot.generation = desired.generation;
+            (snapshot, key, lease)
+        };
+        let _lease = lease;
+        self.shared.wake.notify_all();
+        let stopped = || {
+            cancelled()
+                || self.shared.shutdown.load(Ordering::Acquire)
+                || self.shared.desired.lock().unwrap().generation != snapshot.generation
+        };
+        let ensure_current = || {
+            if stopped() {
+                Err(conflict("replay stopped or its configuration changed"))
+            } else {
+                Ok(())
+            }
+        };
+        progress(ReplayProgress {
+            input_frames: input.len(),
+            ..ReplayProgress::default()
+        });
+        if !self.wait_applied(snapshot.generation, Duration::from_secs(5)) {
+            return Err(conflict("live conversion did not release its engine"));
+        }
+        ensure_current()?;
+
+        let mut config = self.shared.engine_config(&snapshot, &key, None)?;
+        if key.index.is_some() && config.index.is_none() {
+            return Err(conflict("the selected index changed"));
+        }
+        config.in_sample_rate = Some(sample_rate);
+        config.out_sample_rate = Some(sample_rate);
+        config.seed = Some(SEED);
+        let model_sha256 = checksum(&config.synth, &stopped)?;
+        let index_sha256 = config
+            .index
+            .as_deref()
+            .map(|path| checksum(path, &stopped))
+            .transpose()?;
+        ensure_current()?;
+        let mut engine = rvcn::Engine::new(&config)?;
+        ensure_current()?;
+        let info = engine.info().clone();
+        let nominal_latency = (info.latency_sec * f64::from(sample_rate) - 1e-9).ceil() as usize;
+        let limit = input.len() + nominal_latency;
+        let block_len = sample_rate as usize * key.chunk_ms as usize / 1000;
+        let mut output = Vec::with_capacity(limit);
+        let global = &snapshot.global;
+        let in_gain = 10f32.powf(global.input_gain_db as f32 / 20.0);
+        let out_gain = 10f32.powf(global.output_gain_db as f32 / 20.0);
+        let threshold = global.noise_gate.then_some(global.noise_gate_db as f32);
+        let mute_after_ms =
+            ((info.latency_sec + info.context_sec + info.chunk_sec) * 1000.0).ceil() as u32;
+        let mut gate = NoiseGate::default();
+        gate.set_rates(sample_rate, sample_rate);
+        let input_frames = input.len();
+        let mut current = ReplayProgress {
+            input_frames,
+            processed_frames: 0,
+            engine_ready: true,
+        };
+        progress(current);
+        let process_start = Instant::now();
+        for block in input.chunks_mut(block_len) {
+            ensure_current()?;
+            for sample in &mut *block {
+                *sample *= in_gain;
+            }
+            gate.process_input(block, threshold);
+            append_output(
+                &mut output,
+                engine.process(block)?,
+                limit,
+                &mut gate,
+                mute_after_ms,
+                out_gain,
+            )?;
+            current.processed_frames += block.len();
+            progress(current);
+        }
+        ensure_current()?;
+        append_output(
+            &mut output,
+            engine.flush()?,
+            limit,
+            &mut gate,
+            mute_after_ms,
+            out_gain,
+        )?;
+        ensure_current()?;
+        if output.len() != limit {
+            return Err(ServerCoreError::new(
+                "engine",
+                "replay returned incomplete audio",
+            ));
+        }
+        let process_ms = process_start.elapsed().as_secs_f64() * 1000.0;
+        Ok(ReplayResult {
+            manifest: ReplayManifest {
+                schema_version: 1,
+                version: env!("CARGO_PKG_VERSION"),
+                commit: option_env!("GITHUB_SHA"),
+                started_unix_ms,
+                elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
+                process_ms,
+                build_ms: info.build_ms,
+                seed: SEED,
+                backend: info.backend.name(),
+                description: info.description,
+                settings: SettingsView {
+                    model_id: snapshot.model,
+                    model: Some(snapshot.model_settings),
+                    global: snapshot.global,
+                },
+                has_f0: info.has_f0,
+                index_revision: if info.index_loaded { key.index } else { None },
+                model_sha256,
+                index_sha256,
+                input_pcm_sha256,
+                sample_rate,
+                input_frames,
+                output_frames: output.len(),
+                latency_samples: nominal_latency,
+                chunks: engine.position().chunks,
+            },
+            output,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_bounds_are_checked_before_engine_creation() {
+        assert!(valid_size(192_000, 30 * 192_000));
+        assert!(valid_size(44_100, 2_345));
+        assert!(!valid_size(192_000, 30 * 192_000 + 1));
+        assert!(!valid_size(22_050, 100));
+        assert!(!valid_size(48_000, 0));
+    }
+
+    #[test]
+    fn replay_output_keeps_the_requested_length_and_checks_finite_samples() {
+        let mut output = Vec::new();
+        let mut gate = NoiseGate::default();
+        append_output(&mut output, &[0.3, -0.4, 0.75], 5, &mut gate, 300, 2.0).unwrap();
+        append_output(&mut output, &[0.1, 0.2, 0.2], 5, &mut gate, 300, 2.0).unwrap();
+        assert_eq!(output, [0.6, -0.8, 1.0, 0.2, 0.4]);
+        assert!(append_output(&mut output, &[f32::INFINITY], 6, &mut gate, 300, 1.0).is_err());
+    }
+}

@@ -31,7 +31,7 @@ const SESSION_LIMIT: Duration = Duration::from_secs(15 * 60);
 const SEND_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) struct Sessions {
-    slot: Arc<Semaphore>,
+    pub(super) slot: Arc<Semaphore>,
     next_id: AtomicU64,
 }
 
@@ -44,7 +44,7 @@ impl Sessions {
     }
 }
 
-fn local_only(app: &App, peer: SocketAddr) -> Result<(), ApiError> {
+pub(super) fn local_only(app: &App, peer: SocketAddr) -> Result<(), ApiError> {
     if app.addr.ip().is_loopback() && peer.ip().is_loopback() {
         Ok(())
     } else {
@@ -66,6 +66,7 @@ pub(super) async fn capabilities(
         "channels": [DebugChannel::Performance, DebugChannel::Buffers, DebugChannel::Pitch],
         "sample_interval_ms": SAMPLE_INTERVAL.as_millis(),
         "session_limit_ms": SESSION_LIMIT.as_millis(),
+        "replay": true,
     })))
 }
 
