@@ -81,7 +81,8 @@ struct Device {
   }
 
   // adapter: substring of the DXGI adapter description (e.g. "Radeon"); software adapters are skipped
-  // index >= 0: instead of the name, take the index-th hardware adapter in DXGI enumeration order
+  // index >= 0: index in regular DXGI hardware enumeration order. With neither selector,
+  // use Windows' high-performance preference and require a D3D12-capable adapter.
   explicit Device(const std::string& adapter, int index = -1) {
     HMODULE mod = LoadLibraryA("DirectML.dll");
     if (!mod) throw std::runtime_error("DirectML.dll not found");
@@ -92,33 +93,45 @@ struct Device {
     Create1 create1 = reinterpret_cast<Create1>(reinterpret_cast<void*>(GetProcAddress(mod, "DMLCreateDevice1")));
     if (!create1) throw std::runtime_error("DMLCreateDevice1 not exported by DirectML.dll");
 
-    IDXGIFactory1* fac = nullptr;
-    chk(CreateDXGIFactory1(IID_PPV_ARGS(&fac)), "CreateDXGIFactory1");
-    IDXGIAdapter1* ad = nullptr;
-    IDXGIAdapter1* pick = nullptr;
-    int hw_seen = 0;
-    for (UINT i = 0; fac->EnumAdapters1(i, &ad) != DXGI_ERROR_NOT_FOUND; ++i) {
-      DXGI_ADAPTER_DESC1 d;
-      ad->GetDesc1(&d);
-      char name[256] = {};
-      WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, 255, nullptr, nullptr);
-      const bool software = (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
-      const bool match = index >= 0 ? (!software && hw_seen == index) : std::string(name).find(adapter) != std::string::npos;
-      hw_seen += !software;
-      if (!pick && !software && match) {
-        pick = ad;
+    IDXGIFactory1* raw_factory = nullptr;
+    chk(CreateDXGIFactory1(IID_PPV_ARGS(&raw_factory)), "CreateDXGIFactory1");
+    ComOwner<IDXGIFactory1> factory(raw_factory);
+    const bool automatic = index < 0 && adapter.empty();
+    IDXGIFactory6* raw_ranked = nullptr;
+    if (automatic) factory->QueryInterface(IID_PPV_ARGS(&raw_ranked));
+    ComOwner<IDXGIFactory6> ranked(raw_ranked);
+    const auto select = [&](IDXGIFactory6* preferred) -> ComOwner<IDXGIAdapter1> {
+      int hardware_index = 0;
+      for (UINT i = 0;; ++i) {
+        IDXGIAdapter1* raw = nullptr;
+        const HRESULT hr = preferred
+            ? preferred->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&raw))
+            : factory->EnumAdapters1(i, &raw);
+        if (FAILED(hr)) break;
+        ComOwner<IDXGIAdapter1> candidate(raw);
+        DXGI_ADAPTER_DESC1 d{};
+        if (FAILED(candidate->GetDesc1(&d)) || (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) continue;
+        char name[256] = {};
+        WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, sizeof name, nullptr, nullptr);
+        if (index >= 0 && hardware_index++ != index) continue;
+        if (index < 0 && std::string(name).find(adapter) == std::string::npos) continue;
+        if (automatic && FAILED(D3D12CreateDevice(candidate.get(), D3D_FEATURE_LEVEL_11_0,
+                                                   __uuidof(ID3D12Device), nullptr))) continue;
         adapter_name = name;
         dedicated_mib = double(d.DedicatedVideoMemory) / 1048576.0;
-      } else {
-        ad->Release();
+        return candidate;
       }
+      return {};
+    };
+    auto pick = select(ranked.get());
+    if (!pick && ranked) pick = select(nullptr);
+    if (!pick) {
+      if (index >= 0) throw std::runtime_error("no hardware DXGI adapter with index " + std::to_string(index));
+      if (automatic) throw std::runtime_error("no compatible D3D12 hardware adapter");
+      throw std::runtime_error("no DXGI adapter matches '" + adapter + "'");
     }
-    fac->Release();
-    if (!pick) throw std::runtime_error(index >= 0 ? "no hardware DXGI adapter with index " + std::to_string(index) : "no DXGI adapter matches '" + adapter + "'");
-    HRESULT hr = D3D12CreateDevice(pick, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&d3d));
+    chk(D3D12CreateDevice(pick.get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&d3d)), "D3D12CreateDevice");
     pick->QueryInterface(IID_PPV_ARGS(&adapter3));
-    pick->Release();
-    chk(hr, "D3D12CreateDevice");
     D3D12_COMMAND_QUEUE_DESC qd{};
     // DirectML dispatches can use a compute queue, letting drivers schedule them apart from rendering.
     qd.Type = queue_type_;

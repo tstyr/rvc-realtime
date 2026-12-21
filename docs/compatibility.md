@@ -14,3 +14,5 @@
 旧 WebUI 形式の 19 項目の設定は、標準 ContentVec の 12 層目と 768 次元が明記されている場合に読み込めます。出力層や特徴抽出器の異なるモデルは互換性エラーになります。
 
 Debug Studio の比較は 768 次元の標準 ContentVec が対象です。CPU は HuBERT の特徴と選択層を採取します。DirectML の特徴採取には INDEX による分割経路が必要で、レイヤー採取は CPU 側で計算する RMVPE log-mel を扱います。TensorRT と Metal は標準変換を使用できます。[デバッグ機能の検証範囲](debug-validation.md)
+
+DirectML の GPU が未指定のときは、Windows の高パフォーマンス順で D3D12 に対応したアダプターを選びます。番号を指定すると、ソフトウェアアダプターを除外した DXGI の通常列挙順で選びます。実際の GPU 名は変換起動後のエンジン表示に出ます。[DXGI の GPU 選択](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_6/nf-dxgi1_6-idxgifactory6-enumadapterbygpupreference)

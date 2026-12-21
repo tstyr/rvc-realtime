@@ -76,7 +76,7 @@
 | `protect` | float | — | 0.5 | 0〜0.5 | **即時** (`set_index`) | 無声フレームの保護 (0.5 = 無効)。index があり F0 ありのときだけ効く |
 | `f0_mode` | int | — | ROLLING | `RVCN_F0_ROLLING / FULL` | 作り直し | F0 推定の範囲 (rolling: 新しい部分だけ) |
 | `precision` | int | — | DEFAULT | `RVCN_PRECISION_DEFAULT / FP32 / FP16` | 作り直し | 精度 (バックエンドごとの意味は 12 節) |
-| `device` | int | — | −1 | | 作り直し | GPU の番号 (−1: 既定) |
+| `device` | int | — | −1 | | 作り直し | GPU の番号 (−1: 既定)。DirectML の既定は Windows の高パフォーマンス順、番号は DXGI の通常列挙順 |
 | `threads` | int | 本 | 4 | 1〜256 | 作り直し | CPU スレッド数 (CPU: 全段、Metal: RMVPE、他: 無視) |
 | `cpus` / `n_cpus` | int 配列 | — | なし | | 作り直し | スレッドごとの論理 CPU。`cpus[0]` は作成を呼んだスレッドに適用 |
 | `spin_us` | int | µs | −1 (既定) | | 作り直し | ワーカーが仕事の後に空回りして待つ時間 |
