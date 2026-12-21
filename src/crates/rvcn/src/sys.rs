@@ -108,6 +108,52 @@ pub struct rvcn_index_info {
     pub memory_bytes: i64,
 }
 
+pub enum rvcn_index_explorer {}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct rvcn_index_point {
+    pub row: u64,
+    pub id: i64,
+    pub list: u32,
+    pub list_size: u32,
+    pub position: [f32; 3],
+    pub centroid: [f32; 3],
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct rvcn_index_view {
+    pub index: rvcn_index_info,
+    pub point_count: u32,
+    pub max_list: u32,
+    pub populated_lists: u32,
+    pub dimension: u32,
+    pub neighbors: u32,
+    pub seed: u32,
+    pub load_ms: f64,
+    pub projection_ms: f64,
+    pub explained: [f32; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct rvcn_index_neighbor {
+    pub point: rvcn_index_point,
+    pub distance_squared: f32,
+    pub weight: f32,
+}
+
+#[repr(C)]
+#[derive(Debug, Default)]
+pub struct rvcn_index_selection {
+    pub query: rvcn_index_point,
+    pub hits: [rvcn_index_neighbor; 8],
+    pub hit_count: u32,
+    pub weighted: [f32; 3],
+    pub search_ms: f64,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct rvcn_stream_info {
@@ -247,6 +293,25 @@ unsafe extern "C" {
     pub fn rvcn_stream_index_ms(s: *const rvcn_stream) -> f64;
     pub fn rvcn_stream_resample_ms(s: *const rvcn_stream) -> f64;
     pub fn rvcn_probe_index(index_path: *const c_char, info: *mut rvcn_index_info) -> i32;
+    pub fn rvcn_index_explorer_create(
+        path: *const c_char,
+        samples: u32,
+        seed: u32,
+        out: *mut *mut rvcn_index_explorer,
+    ) -> i32;
+    pub fn rvcn_index_explorer_destroy(explorer: *mut rvcn_index_explorer);
+    pub fn rvcn_index_explorer_view(
+        explorer: *const rvcn_index_explorer,
+        view: *mut rvcn_index_view,
+        points: *mut rvcn_index_point,
+        capacity: u32,
+    ) -> i32;
+    pub fn rvcn_index_explorer_select(
+        explorer: *mut rvcn_index_explorer,
+        row: u64,
+        use_centroid: u8,
+        selection: *mut rvcn_index_selection,
+    ) -> i32;
 
     pub fn rvcn_backend_name(backend: i32) -> *const c_char;
     pub fn rvcn_backend_status(backend: i32, reason: *mut c_char, reason_size: usize) -> i32;

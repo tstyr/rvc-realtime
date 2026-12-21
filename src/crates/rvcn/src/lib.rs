@@ -512,6 +512,66 @@ pub fn probe_index(index: &Path) -> Result<IndexInfo> {
     })
 }
 
+pub use sys::{rvcn_index_point as IndexPoint, rvcn_index_selection as IndexSelection};
+
+/// Offline IVF Flat diagnostics. Open, read and search on one thread.
+pub struct IndexExplorer {
+    raw: NonNull<sys::rvcn_index_explorer>,
+    capacity: u32,
+}
+
+impl IndexExplorer {
+    pub fn open(path: &Path, samples: u32, seed: u32) -> Result<Self> {
+        let path = c_path(path)?;
+        let mut raw = std::ptr::null_mut();
+        // SAFETY: the path and output pointer outlive the call.
+        check(unsafe { sys::rvcn_index_explorer_create(path.as_ptr(), samples, seed, &mut raw) })?;
+        let raw = NonNull::new(raw)
+            .ok_or_else(|| Error::Load("index explorer returned no handle".into()))?;
+        Ok(Self {
+            raw,
+            capacity: samples,
+        })
+    }
+
+    pub fn view(&self) -> Result<(sys::rvcn_index_view, Vec<IndexPoint>)> {
+        let mut view = sys::rvcn_index_view::default();
+        let mut points = vec![IndexPoint::default(); self.capacity as usize];
+        // SAFETY: the handle is live and both outputs have exactly the supplied capacity.
+        check(unsafe {
+            sys::rvcn_index_explorer_view(
+                self.raw.as_ptr(),
+                &mut view,
+                points.as_mut_ptr(),
+                self.capacity,
+            )
+        })?;
+        points.truncate(view.point_count as usize);
+        Ok((view, points))
+    }
+
+    pub fn select(&mut self, row: u64, centroid: bool) -> Result<IndexSelection> {
+        let mut selection = IndexSelection::default();
+        // SAFETY: exclusive access to a live handle, writable output.
+        check(unsafe {
+            sys::rvcn_index_explorer_select(
+                self.raw.as_ptr(),
+                row,
+                u8::from(centroid),
+                &mut selection,
+            )
+        })?;
+        Ok(selection)
+    }
+}
+
+impl Drop for IndexExplorer {
+    fn drop(&mut self) {
+        // SAFETY: this is the unique owning handle.
+        unsafe { sys::rvcn_index_explorer_destroy(self.raw.as_ptr()) }
+    }
+}
+
 /// ストリーミング変換エンジン (コア API)。
 pub struct Engine {
     raw: NonNull<sys::rvcn_stream>,

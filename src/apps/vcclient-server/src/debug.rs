@@ -68,6 +68,7 @@ pub(super) async fn capabilities(
         "session_limit_ms": SESSION_LIMIT.as_millis(),
         "replay": true,
         "replay_f0": true,
+        "index_explorer": true,
     })))
 }
 

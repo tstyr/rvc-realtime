@@ -517,3 +517,11 @@ p50 / p95 / p99 は直近最大 512 ブロックの値で、標本数は `proc_w
 4. 成功時に `{"type":"result","manifest":{...},"f0_trace":null|{...}}`、続いて IEEE float 32-bit WAV のバイナリ 1 メッセージを返す。`output_frames` は入力長と公称遅延に対応し、WAV のレートは入力レートと同じ。エラーは `{"type":"error","code":"..."}` を返す。
 
 F0 採取未指定・F0 なし・有効フレームなしの場合は `f0_trace` が `null`。取得した場合は `schema_version: 1`、`kind: "replay_f0"`、`sample_rate: 16000`、`hop_samples: 160`、`wave_sample_rate`、`input_frames`、`output_frames`、`latency_samples`、`pitch_shift`、`captured_chunks` と `frames` を返す。先頭は入力の 0 サンプル、1 行は 10 ms で、`[RMVPE の Hz, 合成に渡した Hz, 離散ピッチ]` の各値は欠測時に `null`。無声は 0 Hz。WAV のサンプル数は `wave_sample_rate` に対応する。F0 の座標は WAV 出力の遅延を含まない。
+
+### WebSocket `/ws/index-explorer`
+
+`debug/capabilities.index_explorer` が true のサーバーで使用できます。ループバック限定でデバッグ接続枠を使用し、停止中に現在選択されているモデルの INDEX を解析します。
+
+- 最初の `view` はスキーマ版 1、設定世代、INDEX ハッシュと版、IVF の構成、標本シード、PCA 寄与率と `points` を含みます。各点は `[物理行, ID, IVF リスト, リスト長, PCA 座標, 重心の PCA 座標]` です。
+- `{"row":0,"centroid":true}` で検索を要求します。`selection` の各 `hits` は `[物理行, ID, IVF リスト, 二乗 L2, 重み, PCA 座標]` です。応答にはクエリと重み付き平均の投影座標を含みます。
+- 1 接続で保留できる検索は 1 件、解析初期化は最長 120 秒、接続は最長 15 分です。切断と設定世代の変更で終了します。

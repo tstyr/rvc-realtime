@@ -13,6 +13,7 @@ const channels: DebugChannel[] = ["performance", "buffers", "pitch"];
 const AcousticPanel = lazy(() => import("./acoustics/AcousticsPanel"));
 const AlignedPitchPanel = lazy(() => import("./acoustics/AlignedPitchPanel"));
 const ReplayPanel = lazy(() => import("./replay/ReplayPanel"));
+const IndexExplorer = lazy(() => import("./index/IndexExplorer"));
 
 function Measurements({ sample, chunkMs }: { sample: DebugSample; chunkMs: number }) {
   const t = debugText(useStore((s) => s.lang));
@@ -238,9 +239,9 @@ function CapturePanel({ channel, onBack }: { channel: DebugChannel; onBack: () =
 export default function DebugStudio({ onClose }: { onClose: () => void }) {
   const t = debugText(useStore((s) => s.lang));
   const [capabilities, setCapabilities] = useState<DebugCapabilities | null | undefined>(undefined);
-  const [channel, setChannel] = useState<DebugChannel | AnalysisMode | "alignedPitch" | "replay" | null>(
-    null,
-  );
+  const [channel, setChannel] = useState<
+    DebugChannel | AnalysisMode | "alignedPitch" | "replay" | "indexExplorer" | null
+  >(null);
 
   useEffect(() => {
     let closed = false;
@@ -259,7 +260,11 @@ export default function DebugStudio({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog title={channel ? t[channel] : t.title} onClose={onClose} wide>
-      {channel === "replay" ? (
+      {channel === "indexExplorer" ? (
+        <Suspense fallback={<p role="status">{t.loading}</p>}>
+          <IndexExplorer onBack={() => setChannel(null)} />
+        </Suspense>
+      ) : channel === "replay" ? (
         <Suspense fallback={<p role="status">{t.loading}</p>}>
           <ReplayPanel onBack={() => setChannel(null)} allowF0={capabilities?.replay_f0 === true} />
         </Suspense>
@@ -295,6 +300,11 @@ export default function DebugStudio({ onClose }: { onClose: () => void }) {
             {capabilities?.replay ? (
               <button onClick={() => setChannel("replay")} data-testid="debug-replay">
                 {t.replay}
+              </button>
+            ) : null}
+            {capabilities?.index_explorer ? (
+              <button onClick={() => setChannel("indexExplorer")} data-testid="debug-index-explorer">
+                {t.indexExplorer}
               </button>
             ) : null}
           </div>

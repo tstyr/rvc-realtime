@@ -509,6 +509,11 @@ progress {
 .debug-plot-frame {
   position: relative;
 }
+
+.debug-index-plot {
+  height: min(42vh, 360px);
+  cursor: crosshair;
+}
 .debug-plot-cursor {
   position: absolute;
   top: 12px;

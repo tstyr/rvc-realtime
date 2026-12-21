@@ -21,6 +21,7 @@
 #include "rvcn/rvcn.h"
 #include "rvcn_internal.hpp"
 #include "rvcn_f0_snapshot.hpp"
+#include "rvcn_index_explorer.hpp"
 #if !defined(_WIN32)
 #include <dlfcn.h>
 #endif
@@ -906,6 +907,43 @@ int rvcn_probe_index(const char* index_path, rvcn_index_info* info) {
     info->lists = int64_t(ix.nlist);
     info->nprobe = int64_t(ix.nprobe);
     info->memory_bytes = int64_t(ix.memory_bytes());
+    return int(RVCN_OK);
+  });
+}
+
+int rvcn_index_explorer_create(const char* path, uint32_t samples, uint32_t seed, rvcn_index_explorer** out) {
+  if (out) *out = nullptr;
+  if (!path || !out || !samples || samples > rvcn_index_explorer::kPointLimit) {
+    seterr("rvcn_index_explorer_create: invalid argument");
+    return RVCN_ERR_ARG;
+  }
+  return guard(RVCN_ERR_LOAD, [&] {
+    *out = new rvcn_index_explorer(path, samples, seed);
+    return int(RVCN_OK);
+  });
+}
+
+void rvcn_index_explorer_destroy(rvcn_index_explorer* e) { delete e; }
+
+int rvcn_index_explorer_view(const rvcn_index_explorer* e, rvcn_index_view* view, rvcn_index_point* points,
+                             uint32_t capacity) {
+  if (!e || !view || !points || capacity < e->view.point_count) {
+    seterr("rvcn_index_explorer_view: invalid argument");
+    return RVCN_ERR_ARG;
+  }
+  *view = e->view;
+  std::copy(e->points.begin(), e->points.end(), points);
+  return RVCN_OK;
+}
+
+int rvcn_index_explorer_select(rvcn_index_explorer* e, uint64_t row, uint8_t use_centroid,
+                               rvcn_index_selection* selection) {
+  if (!e || !selection || row >= e->index.ntotal) {
+    seterr("rvcn_index_explorer_select: invalid argument");
+    return RVCN_ERR_ARG;
+  }
+  return guard(RVCN_ERR_RUNTIME, [&] {
+    *selection = e->select(size_t(row), use_centroid != 0);
     return int(RVCN_OK);
   });
 }
