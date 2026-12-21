@@ -12,6 +12,7 @@ import { client, useStore } from "../../../store";
 import type { PitchPairRequest } from "../acoustics/pitchPair";
 import { saveBlob } from "../export";
 import { debugText } from "../strings";
+import RecordInput from "./RecordInput";
 
 interface Take {
   id: number;
@@ -146,6 +147,9 @@ export default function ReplayPanel({
   const settings = useStore((s) => s.settings);
   const models = useStore((s) => s.models);
   const [file, setFile] = useState<File | null>(null);
+  const [recorded, setRecorded] = useState<File | null>(null);
+  const [recordingActive, setRecordingActive] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [backend, setBackend] = useState("");
   const [values, setValues] = useState({ pitch_shift: "", index_ratio: "", protect: "" });
   const [formantShift, setFormantShift] = useState("0");
@@ -192,7 +196,7 @@ export default function ReplayPanel({
   }, [busy, connected, stop]);
 
   const start = (optimize = false) => {
-    if (!file || busy || !connected || job.current) return;
+    if (!file || busy || !connected || recordingActive || job.current) return;
     const options: ReplayOptions = {};
     if (allowF0 && captureF0) options.capture_f0 = true;
     if (allowFeatures && captureFeatures) options.capture_features = true;
@@ -373,6 +377,8 @@ export default function ReplayPanel({
     const reference = takes.find(
       (take) =>
         take.id !== featureTake.id &&
+        take.manifest.backend === featureTake.manifest.backend &&
+        take.manifest.settings.global.precision === featureTake.manifest.settings.global.precision &&
         take.manifest.input_pcm_sha256 === featureTake.manifest.input_pcm_sha256,
     );
     return (
@@ -394,13 +400,21 @@ export default function ReplayPanel({
       setError("storage");
     }
   };
+  const selectFile = (next: File | null) => {
+    setFile(next);
+    setTakes([]);
+    nextId.current = 1;
+    setError("");
+  };
 
   return (
     <section className="stack">
       <div className="row">
         <button onClick={onBack}>{t.back}</button>
         <button
-          disabled={!file || !(modelId || settings?.model_id) || !connected || busy || active}
+          disabled={
+            !file || !(modelId || settings?.model_id) || !connected || busy || active || recordingActive
+          }
           onClick={() => start()}
           data-testid="replay-start"
         >
@@ -409,7 +423,9 @@ export default function ReplayPanel({
         {allowFormant && allowFeatures ? (
           <button
             onClick={() => start(true)}
-            disabled={!file || !(modelId || settings?.model_id) || !connected || busy || active}
+            disabled={
+              !file || !(modelId || settings?.model_id) || !connected || busy || active || recordingActive
+            }
             data-testid="adaptive-open"
           >
             {t.adaptiveTitle}
@@ -426,18 +442,31 @@ export default function ReplayPanel({
       <label className="debug-file">
         <span>{t.raw}</span>
         <input
+          ref={fileInput}
           type="file"
           accept=".wav,audio/wav"
-          disabled={active}
+          disabled={active || recordingActive}
           data-testid="replay-file"
           onChange={(e) => {
-            setFile(e.target.files?.item(0) ?? null);
-            setTakes([]);
-            nextId.current = 1;
-            setError("");
+            setRecorded(null);
+            selectFile(e.target.files?.item(0) ?? null);
           }}
         />
       </label>
+      <RecordInput
+        disabled={active}
+        onActive={setRecordingActive}
+        recording={recorded}
+        onRecord={(capture) => {
+          if (fileInput.current) fileInput.current.value = "";
+          setRecorded(capture);
+          selectFile(capture);
+        }}
+        onDelete={() => {
+          setRecorded(null);
+          selectFile(null);
+        }}
+      />
       <div className="row">
         {allowFeatures ? (
           <label>
