@@ -530,7 +530,7 @@ F0 採取未指定・F0 なし・有効フレームなしの場合は `f0_trace`
 
 `debug/capabilities.replay_formant` が true のとき、`options.formant_shift` に -3〜+3 を半音相当で指定できます。0 または省略は従来の変換経路です。CPU と DirectML の HuBERT 入力に適用し、マニフェストに `formant_shift` と前処理時間 `formant_ms` を記録します。
 
-`debug/capabilities.replay_layers` はバックエンドごとの採取可能な層 ID を返します。`options.capture_layer` に `layer` と入力時刻 `at_ms` を指定します。CPU の 0〜11 は HuBERT、12・13 は RMVPE の log-mel・salience、14・15 は Synth の encoder・flow です。DirectML は F0 モデルの 12 を提供します。結果の `layer` は単一のスナップショットまたは null です。`first_sample` と `hop_samples` は 16 kHz の入力座標で、`values` は時刻優先の最大 24×48 個です。非有限のサンプルは null になります。
+`debug/capabilities.replay_layers` はバックエンドごとの採取可能な層 ID を返します。`options.capture_layer` に `layer` と入力時刻 `at_ms` を指定します。CPU の 0〜11 は HuBERT、12・13 は RMVPE の log-mel・salience、14・15・16 は Synth の encoder・flow・generator 先頭の畳み込み後の活性値です。DirectML は F0 モデルの 12 を提供します。結果の `layer` は単一のスナップショットまたは null です。`first_sample` と `hop_samples` は 16 kHz の入力座標で、`values` は時刻優先の最大 24×48 個です。非有限のサンプルは null になります。
 
 `options.capture_processed` が true で `processed_wave` が返る試行では、変換出力 WAV に続けて HuBERT 用入力 WAV をもう 1 フレーム送ります。どちらもモノラルの IEEE Float32 です。2 つ目の WAV は公称遅延がなく、`manifest.input_frames` と同じサンプル数です。入力ゲイン、ノイズゲート、選択したフォルマント前処理を反映します。
 

@@ -634,7 +634,13 @@ export default function ReplayPanel({
                   <option key={layer} value={layer}>
                     {layer < 12
                       ? `HuBERT ${layer + 1}`
-                      : ["RMVPE log-mel", "RMVPE salience", "Synth encoder", "Synth flow"][layer - 12]}
+                      : [
+                          "RMVPE log-mel",
+                          "RMVPE salience",
+                          "Synth encoder",
+                          "Synth flow",
+                          "Synth generator pre",
+                        ][layer - 12]}
                   </option>
                 ))}
               </select>

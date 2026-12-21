@@ -946,7 +946,7 @@ int rvcn_stream_get_feature_snapshot(const rvcn_stream* s, rvcn_feature_snapshot
 }
 
 int rvcn_stream_arm_layer(rvcn_stream* s, int32_t layer, int64_t sample_16k) {
-  if (!s || layer < RVCN_LAYER_HUBERT_FIRST || layer > RVCN_LAYER_SYNTH_FLOW || sample_16k < 0) {
+  if (!s || layer < RVCN_LAYER_HUBERT_FIRST || layer > RVCN_LAYER_SYNTH_GENERATOR || sample_16k < 0) {
     seterr("invalid layer capture request");
     return RVCN_ERR_ARG;
   }

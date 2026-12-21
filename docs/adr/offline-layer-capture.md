@@ -2,4 +2,4 @@
 
 オフライン再変換の専用ストリームに、テンソル ID と 16 kHz の入力座標を指定します。入力チャンクの中央が指定時刻に達した最初の推論を採取します。統計は実テンソルの全要素を集計し、有限値のみを数値範囲に含めます。ヒストグラムは最小値から最大値まで 24 区間です。ヒートマップ用データは縦横から最大 24×48 要素を等間隔に取り、JSON では非有限値を null にします。採取を再指定するかリセットすると前の内容を破棄します。
 
-CPU の HuBERT は各 Transformer ブロックの出力を次のブロックが上書きする直前で読みます。CPU の RMVPE は log-mel と salience、Synth は encoder の分布パラメータと逆 flow 後の潜在表現を読みます。DirectML は CPU で生成済みの log-mel のみを採取します。GPU readback と融合グラフの変更を追加せず、取得できない GPU 層と Attention 重みには UI 上の選択肢を出しません。
+CPU の HuBERT は各 Transformer ブロックの出力を次のブロックが上書きする直前で読みます。CPU の RMVPE は log-mel と salience、Synth は encoder の分布パラメータ、逆 flow 後の潜在表現、generator の最初の畳み込み後に計算済みの行を読みます。DirectML は CPU で生成済みの log-mel を採取します。GPU readback と融合グラフの変更を加えず、取得できる層を UI の選択肢として公開します。

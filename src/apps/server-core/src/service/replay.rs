@@ -169,7 +169,7 @@ impl ServerCore {
         let formant_shift = options.formant_shift.unwrap_or(0.0);
         let layer = options.capture_layer;
         if layer.is_some_and(|r| {
-            !(0..=15).contains(&r.layer)
+            !(0..=16).contains(&r.layer)
                 || u64::from(r.at_ms) * u64::from(sample_rate) >= input.len() as u64 * 1000
         }) {
             return Err(ServerCoreError::invalid(
