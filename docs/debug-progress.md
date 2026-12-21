@@ -11,7 +11,7 @@
 | 6 | 手動フォルマント前処理 | [PR #20](https://github.com/tstyr/rvc-realtime/pull/20) の CPU／DirectML 再変換。Windows の CPU で 0 の WAV、加工時の RMVPE、出力長の一致と HuBERT 特徴の変化を確認 |
 | 7 | 自動フォルマント最適化 | [PR #21](https://github.com/tstyr/rvc-realtime/pull/21) の固定候補探索、保留検証、A/B、明示採用、プロファイル。[PR #24](https://github.com/tstyr/rvc-realtime/pull/24) の実験的ライブ適応。別録音での音質評価とゲーム併用は未確認 |
 | 8 | レイヤー解析 | [PR #22](https://github.com/tstyr/rvc-realtime/pull/22)。CPU の HuBERT 12 層・RMVPE のメルと salience・Synth の encoder と flow、DirectML のホストメルを 1 窓採取。CPU で 6 箇所と採取時の出力一致を確認。GPU 内部層、Attention、generator の中間層は未実装 |
-| 9 | 全体回帰、配布物、実機・研究評価 | [検証マトリクス](debug-validation.md)。CPU checks、Windows ZIP、合成音声で確認。実声、RX 7600 での最終実行、30 分の安定性は未確認 |
+| 9 | 全体回帰、配布物、実機・研究評価 | [PR #25](https://github.com/tstyr/rvc-realtime/pull/25) と [検証マトリクス](debug-validation.md)。Windows CPU の 4 モードを計測。実声、RX 7600 での最終実行、30 分の安定性は未確認 |
 
 ## 既存修正の統合
 
