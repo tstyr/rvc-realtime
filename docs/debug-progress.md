@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | 0 | 既存の互換性・診断・音声経路修正を統合 | [PR #10](https://github.com/tstyr/rvc-realtime/pull/10) の CPU CI・Windows ZIP とローカル GUI 検査が成功 |
 | 1 | デバッグメニュー、能力の取得、採取と解除 | [PR #11](https://github.com/tstyr/rvc-realtime/pull/11) の [CPU CI](https://github.com/tstyr/rvc-realtime/actions/runs/50817178552)・[Windows build](https://github.com/tstyr/rvc-realtime/actions/runs/50817178345) が成功 |
-| 2 | 推論速度、音声バッファ、F0 比較 | [PR #12](https://github.com/tstyr/rvc-realtime/pull/12) の CPU CI・Windows build が成功。処理時間・キューの時系列、段別時間、CSV・JSON を実装。実推論中の F0 採取は未対応 |
+| 2 | 推論速度、音声バッファ、F0 比較 | [PR #12](https://github.com/tstyr/rvc-realtime/pull/12) の CPU CI・Windows build が成功。処理時間・キューの時系列、段別時間、CSV・JSON を実装。CPU / DirectML の実推論 F0 採取を追加。独立した波形推定との同期は未対応 |
 | 3 | スペクトログラム、フォルマント追跡、リプレイ | [PR #13](https://github.com/tstyr/rvc-realtime/pull/13) でローカル WAV の解析と A/B 再生を実装。録音と同一パイプラインでの再変換は未対応 |
 | 4 | INDEX Explorer | 未着手 |
 | 5 | HuBERT 特徴量、モデル間比較、実験管理 | 未着手 |
@@ -40,3 +40,9 @@ Windows の共有 WASAPI 出力を、既存の出力デバイスに 48 kHz・2 �
 `025bfc7` の Windows 向けテストでは server-core の 37 件と HTTP / WebSocket テストハーネスの 7 件が成功しました。ハーネスで追加モデルを必要とするケースは資産を指定せず、モデルを使う試験はループバックの合成音声による別試験で確認しました。GUI からの採取開始・終了、実測値の時系列、CSV と JSON の保存を確認しました。
 
 WAV のパーサー、STFT のピークと dBFS、ダウンサンプリング、F0、LPC を合成データで検証しました。ブラウザで合成 WAV のスペクトログラムが描画され、181 Hz の入力を 181 Hz と表示することを確認しました。F1〜F3 の実発話での推定精度と、再生時の聴感は未検証です。
+
+## 実推論 F0
+
+CPU と DirectML で、補間前の RMVPE 推定と合成に実際に渡した連続 F0・離散ピッチを採取できます。CORE API の出力をループバック経由で 1 窓最大 128 フレームに制限して表示します。入力座標と合成末尾の境界を保持し、両方が有声の対応フレームからシフト量と設定との差を計算します。
+
+次は同一変換の元入力と最終出力波形を、明示的に開始する診断またはローカル再変換から揃えて取得し、独立推定した F0 と同じ時間軸に表示します。波形との同期、オクターブ誤り候補、ビブラート比較は未実装です。

@@ -57,6 +57,7 @@ export function useCapture(channel: DebugChannel, connected: boolean) {
           setState("active");
         } else if (sessionId !== null && message.session_id === sessionId) {
           if (message.type === "sample" && message.snapshot.channel === channel) {
+            if (message.snapshot.channel === "pitch" && !message.snapshot.pitch) return;
             history.push(message);
             setSample(message);
           } else if (message.type === "stopped") {

@@ -1,6 +1,6 @@
 import type { EngineStatus, InputKind, OutputKind, Settings } from "./types";
 
-export type DebugChannel = "performance" | "buffers";
+export type DebugChannel = "performance" | "buffers" | "pitch";
 
 export interface DebugCapabilities {
   schema_version: number;
@@ -56,13 +56,25 @@ export interface DebugQueues {
   device_output?: DebugRingOccupancy | null;
 }
 
+export interface DebugPitchSnapshot {
+  chunk: number;
+  sample_rate: number;
+  hop_samples: number;
+  rmvpe_first_sample: number;
+  conditioning_first_sample: number;
+  synth_tail_first_sample: number;
+  frames: [rmvpeHz: number, conditioningHz: number, coarsePitch: number][];
+}
+
 export interface DebugSample {
   type: "sample";
   session_id: number;
   elapsed_ms: number;
   unsampled_blocks: number;
   snapshot: { block_id: number } & (
-    { channel: "performance"; timings: DebugTimings | null } | { channel: "buffers"; queues: DebugQueues }
+    | { channel: "performance"; timings: DebugTimings | null }
+    | { channel: "buffers"; queues: DebugQueues }
+    | { channel: "pitch"; pitch: DebugPitchSnapshot | null }
   );
 }
 

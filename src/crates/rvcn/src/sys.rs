@@ -149,6 +149,46 @@ pub struct rvcn_stream_position {
     pub pending_output: i64,
 }
 
+pub const RVCN_F0_SNAPSHOT_MAX_FRAMES: usize = 128;
+
+#[repr(C)]
+#[derive(Default, Clone, Copy, Debug)]
+pub struct rvcn_f0_frame {
+    pub rmvpe_hz: f32,
+    pub conditioning_hz: f32,
+    pub coarse_pitch: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Debug)]
+pub struct rvcn_f0_snapshot {
+    pub struct_size: u32,
+    pub frame_count: u32,
+    pub sample_rate: u32,
+    pub hop_samples: u32,
+    pub chunk: i64,
+    pub rmvpe_first_sample: i64,
+    pub conditioning_first_sample: i64,
+    pub synth_tail_first_sample: i64,
+    pub frames: [rvcn_f0_frame; RVCN_F0_SNAPSHOT_MAX_FRAMES],
+}
+
+impl Default for rvcn_f0_snapshot {
+    fn default() -> Self {
+        Self {
+            struct_size: std::mem::size_of::<Self>() as u32,
+            frame_count: 0,
+            sample_rate: 0,
+            hop_samples: 0,
+            chunk: 0,
+            rmvpe_first_sample: 0,
+            conditioning_first_sample: 0,
+            synth_tail_first_sample: 0,
+            frames: [rvcn_f0_frame::default(); RVCN_F0_SNAPSHOT_MAX_FRAMES],
+        }
+    }
+}
+
 unsafe extern "C" {
     pub fn rvcn_abi_version() -> i32;
     pub fn rvcn_last_error(e: *const rvcn_engine) -> *const c_char;
@@ -189,6 +229,10 @@ unsafe extern "C" {
     pub fn rvcn_stream_flush(s: *mut rvcn_stream, out: *mut f32, cap: i32, n_out: *mut i32) -> i32;
     pub fn rvcn_stream_output_bound(s: *const rvcn_stream, n_in: i64) -> i64;
     pub fn rvcn_stream_get_position(s: *const rvcn_stream, pos: *mut rvcn_stream_position) -> i32;
+    pub fn rvcn_stream_get_f0_snapshot(
+        s: *const rvcn_stream,
+        snapshot: *mut rvcn_f0_snapshot,
+    ) -> i32;
     pub fn rvcn_stream_reset(s: *mut rvcn_stream) -> i32;
     pub fn rvcn_stream_set_sample_rates(
         s: *mut rvcn_stream,

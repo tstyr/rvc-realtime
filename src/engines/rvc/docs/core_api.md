@@ -133,6 +133,7 @@
 | `rvcn_stream_flush(s, out, out_capacity, &n_out)` | `engine.flush() -> &[f32]` | 入力の終わり: 残りを無音で押し出す (6 節) |
 | `rvcn_stream_output_bound(s, n_in)` | `engine.output_bound(n_in)` | いま `n_in` サンプル渡すと受け取れる出力サンプル数 (保持中の分を含む) |
 | `rvcn_stream_get_position(s, &pos)` | `engine.position()` | 入出力のサンプル数、保持量、入力と出力の対応 (6 節) |
+| `rvcn_stream_get_f0_snapshot(s, &snapshot)` | `engine.f0_snapshot(&mut snapshot)` | CPU / DirectML の直近推論の RMVPE 推定値と合成条件 |
 | `rvcn_stream_reset(s)` | `engine.reset()` | 過去の音声に依存する状態をすべて消す (設定は残る) |
 | `rvcn_stream_set_sample_rates(s, in, out)` | `engine.set_sample_rates(in, out)` | 入出力レートの変更 (0 / `None` = 既定)。状態を消す |
 | `rvcn_stream_set_pitch_shift(s, semitones)` | `engine.set_pitch_shift(st)` | 即時 |

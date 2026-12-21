@@ -495,7 +495,7 @@ p50 / p95 / p99 は直近最大 512 ブロックの値で、標本数は `proc_w
 
 `GET /api/v1/debug/capabilities` は `schema_version`、取得できる `channels`、`sample_interval_ms`、`session_limit_ms` を返す。通常の Host・Origin・トークンの制約に加え、待ち受けと接続元の両方がループバックであることが条件。LAN 待ち受けでは 403 を返す。
 
-`/ws/debug?channel=performance` または `?channel=buffers` を開くと、稼働中の設定で採取を開始する。別の採取が稼働中、変換停止中、設定変更の反映中なら 409 を返す。同時に 1 接続、最長 15 分。クライアントからコマンドを送らず、切断で採取を終える。
+`/ws/debug?channel=performance`、`?channel=buffers` または `?channel=pitch` を開くと、稼働中の設定で採取を開始する。別の採取が稼働中、変換停止中、設定変更の反映中なら 409 を返す。`pitch` は F0 ありモデルを CPU または DirectML で変換中に利用できる。対象外またはパススルー中は 422 を返す。同時に 1 接続、最長 15 分。クライアントからコマンドを送らず、切断で採取を終える。
 
 | `type` | フィールド |
 | --- | --- |
@@ -503,4 +503,6 @@ p50 / p95 / p99 は直近最大 512 ブロックの値で、標本数は `proc_w
 | `sample` | `session_id`、単調時計の `elapsed_ms`、前回と今回の間に個別の処理時間を採取できなかった `unsampled_blocks`、`snapshot` |
 | `stopped` | `session_id`、`reason` は `stream_changed` または `session_limit` |
 
-`snapshot` は `block_id` と `channel` に加え、`performance` では `timings`、`buffers` では `queues` を含む。測定前または該当しない値は `null`。`block_id` はその時点の変換済みブロック数で、同じ値のままキューだけ変わる場合もある。`unsampled_blocks` は音声の欠落数とは別の指標。処理時間のパーセンタイルには既存の直近最大 512 ブロックを用いる。採取データに PCM、内部特徴、ファイルパスは含まれない。
+`snapshot` は `block_id` と `channel` に加え、`performance` では `timings`、`buffers` では `queues`、`pitch` では `pitch` を含む。測定前または該当しない値は `null`。`block_id` はその時点の変換済みブロック数で、同じ値のままキューだけ変わる場合もある。`unsampled_blocks` は音声の欠落数とは別の指標。処理時間のパーセンタイルには既存の直近最大 512 ブロックを用いる。採取データに PCM、特徴ベクトル、ファイルパスは含まれない。
+
+`pitch` の各窓は `chunk`（エンジン側のチャンク通番）、`sample_rate`（16000）、`hop_samples`（160）、`rmvpe_first_sample`、`conditioning_first_sample`、`synth_tail_first_sample` と `frames` を持つ。各フレームは `[RMVPE の補間前 Hz, 合成に渡した Hz, 離散ピッチ]`。同じ推定に由来する行を組にして、最新の最大 128 組を返す。2 系列の時刻はそれぞれの開始位置から `hop_samples` ずつ進む。座標はモデル入力の時系列で、初期パディングは負値。無声は 0 Hz。接続後に計測できた新しいブロックを一度ずつ送る。

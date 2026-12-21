@@ -233,6 +233,26 @@ typedef struct rvcn_stream_position {
   int64_t pending_output;   /* converted output samples kept in the stream, not yet written to the caller */
 } rvcn_stream_position;
 
+enum { RVCN_F0_SNAPSHOT_MAX_FRAMES = 128 };
+
+typedef struct rvcn_f0_frame {
+  float rmvpe_hz;         /* the decoded estimate before interpolation (0 = unvoiced) */
+  float conditioning_hz;  /* continuous pitch actually passed to synthesis */
+  int32_t coarse_pitch;   /* quantised pitch passed to synthesis */
+} rvcn_f0_frame;
+
+typedef struct rvcn_f0_snapshot {
+  uint32_t struct_size;   /* caller sets sizeof(rvcn_f0_snapshot) */
+  uint32_t frame_count;   /* valid entries in frames */
+  uint32_t sample_rate;
+  uint32_t hop_samples;
+  int64_t chunk;                         /* chunk number since creation / last reset */
+  int64_t rmvpe_first_sample;            /* coordinate of the first raw estimate */
+  int64_t conditioning_first_sample;     /* coordinate of the first corresponding model frame */
+  int64_t synth_tail_first_sample;       /* conditioning coordinate at skip_head */
+  rvcn_f0_frame frames[RVCN_F0_SNAPSHOT_MAX_FRAMES];
+} rvcn_f0_snapshot;
+
 RVCN_API void rvcn_stream_config_init(rvcn_stream_config* cfg);
 RVCN_API int rvcn_stream_create(const rvcn_stream_config* cfg, rvcn_stream** out);
 RVCN_API void rvcn_stream_destroy(rvcn_stream* s);
@@ -261,6 +281,11 @@ RVCN_API int rvcn_stream_flush(rvcn_stream* s, float* out, int32_t out_capacity,
  * (pending output included).  Negative n_in: error code. */
 RVCN_API int64_t rvcn_stream_output_bound(const rvcn_stream* s, int64_t n_in);
 RVCN_API int rvcn_stream_get_position(const rvcn_stream* s, rvcn_stream_position* pos);
+/* CPU and DirectML, for models with F0. Copies the newest matched frames from the last successful chunk
+ * into caller-owned storage. Starts are on the 16 kHz inference input timeline and may be negative in
+ * the initial padding. This does not run RMVPE again, change the graph, or issue a GPU readback.
+ * Before the first successful chunk or after reset, frame_count is zero. */
+RVCN_API int rvcn_stream_get_f0_snapshot(const rvcn_stream* s, rvcn_f0_snapshot* snapshot);
 /* Clears everything that depends on past audio: buffered input, pending output, both converters, the window, the F0
  * history, the crossfade tail and the counters (use when the input source changes).  Settings are kept. */
 RVCN_API int rvcn_stream_reset(rvcn_stream* s);

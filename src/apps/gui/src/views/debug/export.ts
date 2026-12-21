@@ -27,6 +27,31 @@ const ringColumns = ["device_input", "device_output"] as const;
 const ringFields = ["frames", "capacity_frames", "sample_rate"] as const;
 
 export function captureCsv(samples: DebugSample[]): string {
+  if (samples[0]?.snapshot.channel === "pitch") {
+    const rows = [
+      "session_id,elapsed_ms,block_id,engine_chunk,sample_rate_hz,rmvpe_sample,conditioning_sample,synth_tail_sample,rmvpe_hz,conditioning_hz,coarse_pitch",
+    ];
+    for (const { session_id, elapsed_ms, snapshot } of samples) {
+      if (snapshot.channel !== "pitch" || !snapshot.pitch) continue;
+      const pitch = snapshot.pitch;
+      for (const [i, frame] of pitch.frames.entries()) {
+        rows.push(
+          [
+            session_id,
+            elapsed_ms,
+            snapshot.block_id,
+            pitch.chunk,
+            pitch.sample_rate,
+            pitch.rmvpe_first_sample + i * pitch.hop_samples,
+            pitch.conditioning_first_sample + i * pitch.hop_samples,
+            pitch.synth_tail_first_sample,
+            ...frame,
+          ].join(","),
+        );
+      }
+    }
+    return rows.join("\r\n") + "\r\n";
+  }
   const performance = samples[0]?.snapshot.channel === "performance";
   const columns = performance
     ? [...timingColumns, ...stageColumns]
@@ -34,6 +59,7 @@ export function captureCsv(samples: DebugSample[]): string {
   const rows = [["session_id", "elapsed_ms", "block_id", "unsampled_blocks", ...columns].join(",")];
   for (const sample of samples) {
     const { snapshot } = sample;
+    if (snapshot.channel === "pitch") continue;
     const values =
       snapshot.channel === "performance"
         ? [

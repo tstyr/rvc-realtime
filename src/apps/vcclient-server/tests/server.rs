@@ -236,7 +236,7 @@ async fn debug_capabilities_require_auth_and_stopped_capture_is_rejected() {
     assert_eq!(json_of(&authorized)["schema_version"], 1);
     assert_eq!(
         json_of(&authorized)["channels"],
-        json!(["performance", "buffers"])
+        json!(["performance", "buffers", "pitch"])
     );
     let result = tokio_tungstenite::connect_async(format!(
         "ws://{}/ws/debug?channel=performance&token=debug-test-token",
