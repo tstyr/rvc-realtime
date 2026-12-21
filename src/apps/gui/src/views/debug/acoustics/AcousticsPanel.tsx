@@ -76,6 +76,25 @@ export default function AcousticsPanel({
     }
   }, [running, stopWorker]);
 
+  useEffect(() => {
+    const audio = player.current;
+    const end = rangeResult?.range.end;
+    if (!audio || !playing || end === undefined) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const limit = () => {
+      const rest = end - audio.currentTime;
+      if (rest <= 0.008) {
+        audio.pause();
+        audio.currentTime = end;
+        setTime(end);
+      } else {
+        timer = setTimeout(limit, Math.max(8, (rest * 1000) / audio.playbackRate));
+      }
+    };
+    limit();
+    return () => clearTimeout(timer);
+  }, [playing, rangeResult]);
+
   const analyze = async (range?: AnalysisRange) => {
     stopWorker();
     player.current?.pause();
@@ -280,6 +299,7 @@ export default function AcousticsPanel({
               const end = rangeResult?.range.end;
               if (end !== undefined && audio.currentTime >= end) {
                 audio.pause();
+                if (audio.currentTime > end) audio.currentTime = end;
                 setTime(end);
               } else {
                 setTime(audio.currentTime);
