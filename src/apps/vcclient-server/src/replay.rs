@@ -90,7 +90,7 @@ async fn receive(socket: &mut WebSocket) -> Option<Message> {
     .flatten()
 }
 
-fn output_wav(rate: u32, samples: &[f32]) -> Vec<u8> {
+pub(super) fn output_wav(rate: u32, samples: &[f32]) -> Vec<u8> {
     let data_bytes = (4 * samples.len()) as u32;
     let mut wav = Vec::with_capacity(56 + data_bytes as usize);
     wav.extend_from_slice(b"RIFF");

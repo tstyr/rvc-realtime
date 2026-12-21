@@ -507,6 +507,12 @@ p50 / p95 / p99 は直近最大 512 ブロックの値で、標本数は `proc_w
 
 `pitch` の各窓は `chunk`（エンジン側のチャンク通番）、`sample_rate`（16000）、`hop_samples`（160）、`rmvpe_first_sample`、`conditioning_first_sample`、`synth_tail_first_sample` と `frames` を持つ。各フレームは `[RMVPE の補間前 Hz, 合成に渡した Hz, 離散ピッチ]`。同じ推定に由来する行を組にして、最新の最大 128 組を返す。2 系列の時刻はそれぞれの開始位置から `hop_samples` ずつ進む。座標はモデル入力の時系列で、初期パディングは負値。無声は 0 Hz。接続後に計測できた新しいブロックを一度ずつ送る。
 
+### WebSocket `/ws/debug/waves`
+
+`debug/capabilities.live_waves` が true のとき、ループバック上で変換中の入力・出力を採取する。診断用接続の同時枠を共有し、変換停止中や別の診断接続がある場合は 409 を返す。対応レートは 8〜192 kHz の 100 Hz 刻み。パススルー中は録音不可。
+
+開始通知は `{"type":"started","schema_version":1,"limit_ms":10000}`。採取中は `progress` に `elapsed_ms` を返す。テキスト `stop` または上限到達で終了し、`result` に `elapsed_ms`、`input_bytes`、`output_bytes` を返してから、モノラル float32 WAV を入力、出力の順にバイナリで送る。入力ゲイン前の入力と出力ゲイン後の出力を同じ変換ブロックから得る。エンジンの遅延は出力波形に含まれ、再生デバイスへのキュー待ちは含まれない。録音中の切断は破棄、ストリーム変更や入力欠落は `error` の `stream_changed` を返す。サーバーに WAV は保存しない。
+
 ### WebSocket `/ws/replay`
 
 `debug/capabilities.replay` が true のサーバーで使える。ループバック限定で、採取接続と同じ同時 1 接続の枠を使う。ライブ停止中に選択されたモデルと設定を使う。

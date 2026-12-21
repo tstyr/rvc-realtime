@@ -278,7 +278,10 @@ export default function DebugStudio({ onClose }: { onClose: () => void }) {
         </Suspense>
       ) : channel === "alignedPitch" ? (
         <Suspense fallback={<p role="status">{t.loading}</p>}>
-          <AlignedPitchPanel onBack={() => setChannel(null)} />
+          <AlignedPitchPanel
+            onBack={() => setChannel(null)}
+            allowLiveWaves={capabilities?.live_waves === true}
+          />
         </Suspense>
       ) : channel === "spectrogram" || channel === "formants" ? (
         <Suspense fallback={<p role="status">{t.loading}</p>}>

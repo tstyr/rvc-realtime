@@ -236,6 +236,7 @@ async fn debug_capabilities_require_auth_and_stopped_capture_is_rejected() {
     assert_eq!(json_of(&authorized)["schema_version"], 1);
     assert_eq!(json_of(&authorized)["replay"], true);
     assert_eq!(json_of(&authorized)["replay_f0"], true);
+    assert_eq!(json_of(&authorized)["live_waves"], true);
     assert_eq!(
         json_of(&authorized)["channels"],
         json!(["performance", "buffers", "pitch"])
@@ -249,6 +250,14 @@ async fn debug_capabilities_require_auth_and_stopped_capture_is_rejected() {
         result,
         Err(tungstenite::Error::Http(response)) if response.status().as_u16() == 409
     ));
+    let waves = format!("ws://{}/ws/debug/waves", server.addr);
+    for (suffix, expected) in [("", 401), ("?token=debug-test-token", 409)] {
+        let result = tokio_tungstenite::connect_async(format!("{waves}{suffix}")).await;
+        assert!(matches!(
+            result,
+            Err(tungstenite::Error::Http(response)) if response.status().as_u16() == expected
+        ));
+    }
     server.shutdown().await;
 }
 

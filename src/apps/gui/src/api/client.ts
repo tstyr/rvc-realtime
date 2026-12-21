@@ -298,6 +298,10 @@ export class VcClient {
     return new WebSocket(this.socketUrl("/ws/replay"));
   }
 
+  openLiveWaveCapture(): WebSocket {
+    return new WebSocket(this.socketUrl("/ws/debug/waves"));
+  }
+
   openIndexExplorer(): WebSocket {
     return new WebSocket(this.socketUrl("/ws/index-explorer"));
   }
