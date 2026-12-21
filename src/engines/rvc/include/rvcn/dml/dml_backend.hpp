@@ -113,10 +113,14 @@ struct Device {
     pick->Release();
     chk(hr, "D3D12CreateDevice");
     D3D12_COMMAND_QUEUE_DESC qd{};
-    qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-    chk(d3d->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue)), "CreateCommandQueue");
-    chk(d3d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc)), "CreateCommandAllocator");
-    chk(d3d->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc, nullptr, IID_PPV_ARGS(&list)),
+    // DirectML dispatches can use a compute queue, letting drivers schedule them apart from rendering.
+    qd.Type = queue_type_;
+    if (FAILED(d3d->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue)))) {
+      queue_type_ = qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+      chk(d3d->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue)), "CreateCommandQueue");
+    }
+    chk(d3d->CreateCommandAllocator(queue_type_, IID_PPV_ARGS(&alloc)), "CreateCommandAllocator");
+    chk(d3d->CreateCommandList(0, queue_type_, alloc, nullptr, IID_PPV_ARGS(&list)),
         "CreateCommandList");
     slot_alloc_[0] = alloc;
     slot_list_[0] = list;
@@ -195,8 +199,8 @@ struct Device {
     for (int i = 0; i < n_pending_; ++i)
       if (pending_slot_[i] == cur_) throw std::runtime_error("command list slots exhausted");
     if (!slot_alloc_[cur_]) {
-      chk(d3d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&slot_alloc_[cur_])), "CreateCommandAllocator");
-      chk(d3d->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, slot_alloc_[cur_], nullptr, IID_PPV_ARGS(&slot_list_[cur_])),
+      chk(d3d->CreateCommandAllocator(queue_type_, IID_PPV_ARGS(&slot_alloc_[cur_])), "CreateCommandAllocator");
+      chk(d3d->CreateCommandList(0, queue_type_, slot_alloc_[cur_], nullptr, IID_PPV_ARGS(&slot_list_[cur_])),
           "CreateCommandList");
     } else {
       wait(slot_fence_[cur_], false);
@@ -242,6 +246,7 @@ struct Device {
   }
 
   static constexpr int kSlots = 8;
+  D3D12_COMMAND_LIST_TYPE queue_type_ = D3D12_COMMAND_LIST_TYPE_COMPUTE;
   ID3D12CommandAllocator* slot_alloc_[kSlots] = {};
   ID3D12GraphicsCommandList* slot_list_[kSlots] = {};
   UINT64 slot_fence_[kSlots] = {};
