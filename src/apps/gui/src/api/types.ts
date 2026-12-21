@@ -126,7 +126,9 @@ export interface EngineStatus {
 
 export interface PerfStatus {
   blocks: number;
+  proc_window_blocks?: number;
   proc_ms_p50: number;
+  proc_ms_p95?: number;
   proc_ms_p99: number;
   proc_ms_max: number;
   proc_ms_last: number;

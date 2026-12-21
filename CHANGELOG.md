@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 処理時間の P95 と標本数をステータス API に追加し、ローカルで JSONL に計測値を保存できるように変更。
+
 - 標準 ContentVec を使う旧形式の RVC v2 チェックポイント（19 項目の設定と `typing.OrderedDict` メタデータ）に対応。
 
 - Radeon RX 7600 向けの開発、互換性、計測手順を追加。
