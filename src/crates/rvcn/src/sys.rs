@@ -325,6 +325,8 @@ unsafe extern "C" {
         s: *const rvcn_stream,
         out: *mut super::FeatureSnapshot,
     ) -> i32;
+    pub fn rvcn_stream_arm_layer(s: *mut rvcn_stream, layer: i32, sample_16k: i64) -> i32;
+    pub fn rvcn_stream_get_layer(s: *const rvcn_stream, out: *mut super::LayerSnapshot) -> i32;
 
     pub fn rvcn_backend_name(backend: i32) -> *const c_char;
     pub fn rvcn_backend_status(backend: i32, reason: *mut c_char, reason_size: usize) -> i32;

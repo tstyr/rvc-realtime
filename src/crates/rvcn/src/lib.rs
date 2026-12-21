@@ -599,6 +599,31 @@ impl Drop for IndexExplorer {
     }
 }
 
+/// A sampled tensor and statistics from one explicitly selected inference chunk.
+#[repr(C)]
+pub struct LayerSnapshot {
+    struct_size: u32,
+    pub layer: i32,
+    pub rows: i32,
+    pub columns: i32,
+    pub sampled_rows: i32,
+    pub sampled_columns: i32,
+    pub hop_samples: i32,
+    pub first_sample: i64,
+    pub chunk: i64,
+    pub finite: u32,
+    pub nan: u32,
+    pub infinite: u32,
+    pub minimum: f64,
+    pub maximum: f64,
+    pub mean: f64,
+    pub stddev: f64,
+    pub norm: f64,
+    pub capture_ms: f64,
+    pub histogram: [u32; 24],
+    pub values: [f32; 24 * 48],
+}
+
 /// ストリーミング変換エンジン (コア API)。
 pub struct Engine {
     raw: NonNull<sys::rvcn_stream>,
@@ -964,6 +989,20 @@ impl Engine {
     pub fn feature_snapshot(&self, snapshot: &mut FeatureSnapshot) -> Result<()> {
         // SAFETY: both pointers are valid for this synchronous call.
         check(unsafe { sys::rvcn_stream_get_feature_snapshot(self.raw.as_ptr(), snapshot) })
+    }
+
+    pub fn arm_layer(&mut self, layer: i32, at_sample_16k: i64) -> Result<()> {
+        // SAFETY: the engine owns the live stream and this call has exclusive access.
+        check(unsafe { sys::rvcn_stream_arm_layer(self.raw.as_ptr(), layer, at_sample_16k) })
+    }
+
+    pub fn layer_snapshot(&self) -> Result<Option<LayerSnapshot>> {
+        // SAFETY: the C layout consists only of integers and IEEE floats, all valid when zeroed.
+        let mut output: LayerSnapshot = unsafe { std::mem::zeroed() };
+        output.struct_size = std::mem::size_of::<LayerSnapshot>() as u32;
+        // SAFETY: both pointers are valid for the duration of this synchronous copy.
+        check(unsafe { sys::rvcn_stream_get_layer(self.raw.as_ptr(), &mut output) })?;
+        Ok((output.rows > 0).then_some(output))
     }
 }
 

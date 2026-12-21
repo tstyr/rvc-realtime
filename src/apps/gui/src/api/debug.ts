@@ -12,6 +12,7 @@ export interface DebugCapabilities {
   index_explorer?: boolean;
   replay_features?: boolean;
   replay_formant?: boolean;
+  replay_layers?: Partial<Record<"cpu" | "directml", number[]>>;
 }
 
 export interface ReplayOptions {
@@ -23,6 +24,28 @@ export interface ReplayOptions {
   formant_shift?: number;
   capture_f0?: boolean;
   capture_features?: boolean;
+  capture_layer?: { layer: number; at_ms: number };
+}
+
+export interface ReplayLayer {
+  layer: number;
+  dtype: "float32";
+  shape: [number, number];
+  sampled_shape: [number, number];
+  first_sample: number;
+  chunk: number;
+  hop_samples: number;
+  finite: number;
+  nan: number;
+  infinite: number;
+  minimum: number | null;
+  maximum: number | null;
+  mean: number | null;
+  stddev: number | null;
+  norm: number | null;
+  capture_ms: number;
+  histogram: number[];
+  values: (number | null)[];
 }
 
 export interface ReplayFeatureFrame {
@@ -81,6 +104,7 @@ export type ReplayMessage =
       manifest: ReplayManifest;
       f0_trace?: ReplayF0Trace | null;
       features?: ReplayFeatureFrame[];
+      layer?: ReplayLayer | null;
     }
   | { type: "error"; code: string };
 

@@ -615,9 +615,14 @@ class DmlSinglePipeline {
 
   // rnd: [Tf][inter] as for the CPU pipeline; noise: [Td*upp]
   void process_window(SingleBackend& be, const float* window, float* out, const float* rnd = nullptr,
-                      const float* noise = nullptr, const float* hubert_window = nullptr) {
+                      const float* noise = nullptr, const float* hubert_window = nullptr,
+                      debug::LayerCapture* capture = nullptr) {
     const double t0 = now_ms();
-    if (has_f0) rmvpe_->compute_mel(window + (opt.window_samples - f0_samples));
+    if (has_f0) {
+      const int offset = opt.window_samples - f0_samples;
+      rmvpe_->compute_mel(window + offset);
+      if (capture) capture->capture(RVCN_LAYER_RMVPE_MEL, rmvpe_->mel(), f0_frames, Rmvpe::kMel, 160, offset);
+    }
     if (!rnd) {
       rng_.fill(rnd_.data(), rnd_n_);
       rnd = rnd_.data();

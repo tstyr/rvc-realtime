@@ -529,3 +529,5 @@ F0 採取未指定・F0 なし・有効フレームなしの場合は `f0_trace`
 - 1 接続で保留できる検索は 1 件、解析初期化は最長 120 秒、接続は最長 15 分です。切断と設定世代の変更で終了します。
 
 `debug/capabilities.replay_formant` が true のとき、`options.formant_shift` に -3〜+3 を半音相当で指定できます。0 または省略は従来の変換経路です。CPU と DirectML の HuBERT 入力に適用し、マニフェストに `formant_shift` と前処理時間 `formant_ms` を記録します。
+
+`debug/capabilities.replay_layers` はバックエンドごとの採取可能な層 ID を返します。`options.capture_layer` に `layer` と入力時刻 `at_ms` を指定します。CPU の 0〜11 は HuBERT、12・13 は RMVPE の log-mel・salience、14・15 は Synth の encoder・flow です。DirectML は F0 モデルの 12 を提供します。結果の `layer` は単一のスナップショットまたは null です。`first_sample` と `hop_samples` は 16 kHz の入力座標で、`values` は時刻優先の最大 24×48 個です。非有限のサンプルは null になります。

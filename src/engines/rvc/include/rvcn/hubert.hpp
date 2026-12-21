@@ -7,6 +7,7 @@
 // Shapes are fixed at construction (number of 16 kHz input samples); `infer()` allocates nothing.
 #pragma once
 #include "nn.hpp"
+#include "layer_capture.hpp"
 
 namespace rvcn {
 
@@ -138,7 +139,7 @@ class Hubert {
 
   // wave: `samples` floats at 16 kHz (any alignment).  Equivalent to the official
   // extract_hubert_features(model, wave, "v2") without padding mask.
-  void infer(const float* wave) {
+  void infer(const float* wave, debug::LayerCapture* capture = nullptr) {
     ScopedDenormalsOff dz;
     ThreadPool& pool = *ex_.pool;
     double t0 = now_ms(), t1;
@@ -190,6 +191,7 @@ class Hubert {
       conv_run(ex_, L.fc2, io);
       layer_norm(pool, X_, L.g2, L.b2);
       lap(4);
+      if (capture && capture->data.layer == l) capture->capture(l, X_.p, T, kD, 320, 200);
     }
   }
 

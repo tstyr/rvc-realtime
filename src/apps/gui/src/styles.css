@@ -496,6 +496,9 @@ progress {
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
 }
+.debug-layer-pixels {
+  image-rendering: pixelated;
+}
 .debug-table-scroll :is(th, td) {
   text-align: left;
   white-space: nowrap;
