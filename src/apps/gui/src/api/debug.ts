@@ -7,7 +7,35 @@ export interface DebugCapabilities {
   channels: DebugChannel[];
   sample_interval_ms: number;
   session_limit_ms: number;
+  replay?: boolean;
 }
+
+export interface ReplayOptions {
+  backend?: "cpu" | "directml";
+  pitch_shift?: number;
+  index_ratio?: number;
+  protect?: number;
+}
+
+export interface ReplayManifest {
+  schema_version: number;
+  backend: "cpu" | "directml";
+  description: string;
+  settings: Settings;
+  sample_rate: number;
+  input_frames: number;
+  output_frames: number;
+  latency_samples: number;
+  elapsed_ms: number;
+  process_ms: number;
+  build_ms: number;
+  chunks: number;
+}
+
+export type ReplayMessage =
+  | { type: "progress"; progress: { input_frames: number; processed_frames: number; engine_ready: boolean } }
+  | { type: "result"; manifest: ReplayManifest }
+  | { type: "error"; code: string };
 
 export interface DebugContext {
   engine: EngineStatus;

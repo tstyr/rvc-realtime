@@ -12,6 +12,7 @@ import type { AnalysisMode } from "./acoustics/protocol";
 const channels: DebugChannel[] = ["performance", "buffers", "pitch"];
 const AcousticPanel = lazy(() => import("./acoustics/AcousticsPanel"));
 const AlignedPitchPanel = lazy(() => import("./acoustics/AlignedPitchPanel"));
+const ReplayPanel = lazy(() => import("./replay/ReplayPanel"));
 
 function Measurements({ sample, chunkMs }: { sample: DebugSample; chunkMs: number }) {
   const t = debugText(useStore((s) => s.lang));
@@ -237,7 +238,9 @@ function CapturePanel({ channel, onBack }: { channel: DebugChannel; onBack: () =
 export default function DebugStudio({ onClose }: { onClose: () => void }) {
   const t = debugText(useStore((s) => s.lang));
   const [capabilities, setCapabilities] = useState<DebugCapabilities | null | undefined>(undefined);
-  const [channel, setChannel] = useState<DebugChannel | AnalysisMode | "alignedPitch" | null>(null);
+  const [channel, setChannel] = useState<DebugChannel | AnalysisMode | "alignedPitch" | "replay" | null>(
+    null,
+  );
 
   useEffect(() => {
     let closed = false;
@@ -256,7 +259,11 @@ export default function DebugStudio({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog title={channel ? t[channel] : t.title} onClose={onClose} wide>
-      {channel === "alignedPitch" ? (
+      {channel === "replay" ? (
+        <Suspense fallback={<p role="status">{t.loading}</p>}>
+          <ReplayPanel onBack={() => setChannel(null)} />
+        </Suspense>
+      ) : channel === "alignedPitch" ? (
         <Suspense fallback={<p role="status">{t.loading}</p>}>
           <AlignedPitchPanel onBack={() => setChannel(null)} />
         </Suspense>
@@ -285,6 +292,11 @@ export default function DebugStudio({ onClose }: { onClose: () => void }) {
             <button onClick={() => setChannel("alignedPitch")} data-testid="debug-aligned-pitch">
               {t.alignedPitch}
             </button>
+            {capabilities?.replay ? (
+              <button onClick={() => setChannel("replay")} data-testid="debug-replay">
+                {t.replay}
+              </button>
+            ) : null}
           </div>
           {!capabilities ? <p role="status">{capabilities === null ? t.unavailable : t.loading}</p> : null}
         </>

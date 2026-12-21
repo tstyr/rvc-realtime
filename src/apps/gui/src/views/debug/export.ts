@@ -81,9 +81,11 @@ export function saveCapture(format: "csv" | "json", context: DebugContext, sampl
   const text =
     format === "csv" ? captureCsv(samples) : JSON.stringify({ schema_version: 1, context, samples }, null, 2);
   const filename = `rvc-debug-${samples[0]?.snapshot.channel ?? "capture"}.${format}`;
-  const url = URL.createObjectURL(
-    new Blob([text], { type: format === "csv" ? "text/csv" : "application/json" }),
-  );
+  saveBlob(new Blob([text], { type: format === "csv" ? "text/csv" : "application/json" }), filename);
+}
+
+export function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
