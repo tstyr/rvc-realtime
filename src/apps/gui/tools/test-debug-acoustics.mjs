@@ -7,7 +7,12 @@ import {
   estimateAlignment,
   pitchError,
 } from "../src/views/debug/acoustics/alignment.ts";
-import { pitchTrack, spectrogram, waveformLevels } from "../src/views/debug/acoustics/analysis.ts";
+import {
+  pitchTrack,
+  spectrogram,
+  spectrumSummary,
+  waveformLevels,
+} from "../src/views/debug/acoustics/analysis.ts";
 import { decodeWave, downsample } from "../src/views/debug/acoustics/wav.ts";
 import { estimateVibrato, vibratoSpan } from "../src/views/debug/acoustics/vibrato.ts";
 
@@ -60,6 +65,31 @@ function tone(rate, hz, seconds, amplitude = 1) {
     ),
   };
 }
+
+test("spectral summary separates low and high tones on the common band", () => {
+  const low = tone(24000, 750, 0.5, 0.3);
+  const high = tone(24000, 5250, 0.5, 0.3);
+  const combined = { ...low, samples: Float32Array.from(low.samples, (value, i) => value + high.samples[i]) };
+  const lo = spectrumSummary(low);
+  const hi = spectrumSummary(high);
+  const mixed = spectrumSummary(combined);
+  assert(lo.highBandPercent < 0.001);
+  assert(hi.highBandPercent > 99.99);
+  assert(Math.abs(mixed.highBandPercent - 50) < 0.02);
+  assert(Math.abs(lo.quietFrameDbfs - 20 * Math.log10(0.3 / Math.sqrt(2))) < 0.05);
+  const peak = Math.round(750 / lo.hzPerBin);
+  assert(lo.average[peak] > -11 && lo.average[peak] < -10);
+  assert(lo.envelope[peak] < lo.average[peak]);
+});
+
+test("spectral summary leaves high-band energy missing for silence or a low common rate", () => {
+  const silence = { rate: 24000, samples: new Float32Array(2400) };
+  const summary = spectrumSummary(silence);
+  assert.equal(summary.highBandPercent, null);
+  assert.equal(summary.quietFrameDbfs, -120);
+  assert.equal(spectrumSummary(tone(8000, 1500, 0.4, 0.4)).highBandPercent, null);
+  assert.equal(spectrumSummary(tone(16000, 1500, 0.002, 0.4)).frames, 0);
+});
 
 function modulatedTone(rate, hz, delay, events, gain = 0.5) {
   return {

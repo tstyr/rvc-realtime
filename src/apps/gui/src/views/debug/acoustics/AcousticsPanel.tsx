@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../../../store";
 import { debugText } from "../strings";
-import { AcousticPlot } from "./AcousticPlot";
+import { AcousticPlot, rangeColors, RangeSpectrumPlot } from "./AcousticPlot";
 import type { AcousticProfile } from "./analysis";
 import {
   waveRoles,
   type AcousticResult,
   type AnalysisMode,
+  type AnalysisRange,
   type AnalysisReply,
   type AnalysisRequest,
   type WaveRole,
@@ -26,6 +27,12 @@ export default function AcousticsPanel({
   const running = useStore((state) => state.status?.state === "running");
   const [files, setFiles] = useState<Partial<Record<WaveRole, File>>>(initialFiles ?? {});
   const [results, setResults] = useState<AcousticResult[]>([]);
+  const [rangeResult, setRangeResult] = useState<{ range: AnalysisRange; outputs: AcousticResult[] } | null>(
+    null,
+  );
+  const [from, setFrom] = useState("0");
+  const [until, setUntil] = useState("");
+  const [envelope, setEnvelope] = useState(false);
   const [state, setState] = useState<"idle" | "working" | "invalid" | "timeout">("idle");
   const [time, setTime] = useState(0);
   const [logarithmic, setLogarithmic] = useState(false);
@@ -38,6 +45,10 @@ export default function AcousticsPanel({
   const audioUrl = useRef<string | null>(null);
   const playingRole = useRef<WaveRole | null>(null);
   const last = Math.max(0, ...results.map((result) => result.duration));
+  const commonEnd = results.length ? Math.min(...results.map((result) => result.duration)) : 0;
+  const rangeStart = from.trim() === "" ? 0 : Number(from);
+  const rangeEnd = until.trim() === "" ? commonEnd : Number(until);
+  const validRange = rangeStart >= 0 && rangeEnd <= commonEnd && rangeEnd - rangeStart >= 0.05 - 1e-9;
   const setPlayer = useCallback((element: HTMLAudioElement | null) => {
     if (!element) player.current?.pause();
     player.current = element;
@@ -65,12 +76,17 @@ export default function AcousticsPanel({
     }
   }, [running, stopWorker]);
 
-  const analyze = async () => {
+  const analyze = async (range?: AnalysisRange) => {
     stopWorker();
     player.current?.pause();
-    setResults([]);
+    if (!range) {
+      setResults([]);
+      setRangeResult(null);
+      setFrom("0");
+      setUntil("");
+    }
     setPlaying(null);
-    setTime(0);
+    setTime(range?.start ?? 0);
     let task: Worker;
     try {
       task = new Worker(new URL("./acoustics.worker.ts", import.meta.url), { type: "module" });
@@ -84,7 +100,8 @@ export default function AcousticsPanel({
       if (worker.current !== task) return;
       stopWorker();
       if (data.type === "analysis") {
-        setResults(data.outputs);
+        if (range) setRangeResult({ range, outputs: data.outputs });
+        else setResults(data.outputs);
         setState("idle");
       } else {
         setState("invalid");
@@ -110,7 +127,7 @@ export default function AcousticsPanel({
         if (worker.current !== task) return;
       }
       task.postMessage(
-        { mode, inputs, profile } satisfies AnalysisRequest,
+        { mode, inputs, profile, range } satisfies AnalysisRequest,
         inputs.map((input) => input.bytes),
       );
     } catch {
@@ -138,7 +155,9 @@ export default function AcousticsPanel({
     const audible = results.filter((item) => item.levels.rms_dbfs > -65);
     const floor = Math.min(result.levels.rms_dbfs, ...audible.map((item) => item.levels.rms_dbfs));
     audio.volume = levelMatch ? 10 ** ((floor - result.levels.rms_dbfs) / 20) : 1;
-    audio.currentTime = Math.min(time, result.duration);
+    const limits = rangeResult?.range;
+    audio.currentTime =
+      limits && (time < limits.start || time >= limits.end) ? limits.start : Math.min(time, result.duration);
     setPlaying(role);
     void audio.play().catch(() => setPlaying(null));
   };
@@ -196,9 +215,13 @@ export default function AcousticsPanel({
               data-testid={`acoustic-${role}`}
               onChange={(e) => {
                 player.current?.pause();
+                if (audioUrl.current) URL.revokeObjectURL(audioUrl.current);
+                audioUrl.current = null;
+                playingRole.current = null;
                 setPlaying(null);
                 setFiles({ ...files, [role]: e.target.files?.item(0) ?? undefined });
                 setResults([]);
+                setRangeResult(null);
                 setState("idle");
               }}
             />
@@ -252,7 +275,16 @@ export default function AcousticsPanel({
           </div>
           <audio
             ref={setPlayer}
-            onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+            onTimeUpdate={(e) => {
+              const audio = e.currentTarget;
+              const end = rangeResult?.range.end;
+              if (end !== undefined && audio.currentTime >= end) {
+                audio.pause();
+                setTime(end);
+              } else {
+                setTime(audio.currentTime);
+              }
+            }}
             onEnded={() => setPlaying(null)}
             onPlay={() => setPlaying(playingRole.current)}
             onPause={(e) => {
@@ -260,6 +292,102 @@ export default function AcousticsPanel({
             }}
           />
           <p className="muted">{mode === "spectrogram" ? t.spectrumScale : t.formantLimits}</p>
+          {mode === "spectrogram" && (
+            <details>
+              <summary>{t.spectrumRangeTitle}</summary>
+              <p className="muted">{t.spectrumRangeGuide}</p>
+              <div className="row">
+                <label>
+                  {t.spectrumRangeStart}{" "}
+                  <input
+                    type="number"
+                    min={0}
+                    max={commonEnd}
+                    step="any"
+                    value={from}
+                    data-testid="spectral-range-start"
+                    onChange={(event) => setFrom(event.target.value)}
+                  />
+                </label>
+                <label>
+                  {t.spectrumRangeEnd}{" "}
+                  <input
+                    type="number"
+                    min={0}
+                    max={commonEnd}
+                    step="any"
+                    value={until}
+                    placeholder={commonEnd.toFixed(3)}
+                    data-testid="spectral-range-end"
+                    onChange={(event) => setUntil(event.target.value)}
+                  />
+                </label>
+                <button
+                  data-testid="spectral-range-run"
+                  disabled={!validRange || running || state === "working"}
+                  onClick={() => void analyze({ start: rangeStart, end: rangeEnd })}
+                >
+                  {t.spectrumRangeRun}
+                </button>
+                {rangeResult && (
+                  <button disabled={state === "working"} onClick={() => setRangeResult(null)}>
+                    {t.spectrumRangeClear}
+                  </button>
+                )}
+              </div>
+              {rangeResult && (
+                <section className="stack" data-testid="spectral-range-results">
+                  <p>
+                    {rangeResult.range.start.toFixed(3)}–{rangeResult.range.end.toFixed(3)} s
+                  </p>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={envelope}
+                      onChange={(event) => setEnvelope(event.target.checked)}
+                    />{" "}
+                    {t.spectralEnvelope}
+                  </label>
+                  <RangeSpectrumPlot
+                    results={rangeResult.outputs}
+                    envelope={envelope}
+                    logarithmic={logarithmic}
+                    label={envelope ? t.spectralEnvelope : t.spectralAverage}
+                  />
+                  <div className="debug-table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>{t.spectralSignal}</th>
+                          <th>RMS (dBFS)</th>
+                          <th>{t.clipping}</th>
+                          <th>{t.spectralHighBand}</th>
+                          <th>{t.spectralQuiet}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rangeResult.outputs.map(({ role, levels, spectrumSummary }) => (
+                          <tr key={role}>
+                            <th scope="row">
+                              <span style={{ color: rangeColors[role] }}>●</span> {t[role]}
+                            </th>
+                            <td>{levels.rms_dbfs.toFixed(1)}</td>
+                            <td>{levels.clipped_frames}</td>
+                            <td>
+                              {spectrumSummary?.highBandPercent == null
+                                ? t.none
+                                : `${spectrumSummary.highBandPercent.toFixed(1)}%`}
+                            </td>
+                            <td>{spectrumSummary?.quietFrameDbfs?.toFixed(1) ?? t.none}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+            </details>
+          )}
           {results.map((result) => {
             const frame = result.pitch
               ? Math.round((1000 * time - result.pitch.window_ms / 2) / result.pitch.hop_ms)
@@ -301,6 +429,7 @@ export default function AcousticsPanel({
                   time={time}
                   logarithmic={logarithmic}
                   label={t[result.role]}
+                  range={rangeResult?.range}
                 />
               </section>
             );
