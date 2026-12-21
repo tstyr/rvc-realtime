@@ -917,10 +917,12 @@ impl ServerCore {
             route: route.clone(),
         })
         .unwrap_or_default();
+        let port = StreamPort::new();
+        port.set_input_enabled(false);
         let shared = Arc::new(Shared {
             opts,
             store,
-            port: Arc::new(StreamPort::new()),
+            port: Arc::new(port),
             desired: Mutex::new(Desired {
                 running: false,
                 model,
@@ -2529,8 +2531,13 @@ impl Worker {
         });
     }
 
-    fn fail(&mut self, message: String) {
+    fn close_io(&mut self) {
+        self.shared.port.set_input_enabled(false);
         self.io = None;
+    }
+
+    fn fail(&mut self, message: String) {
+        self.close_io();
         self.engine = None;
         // 失敗したら止める (同じ失敗を繰り返さない)。望む状態も書き換える。
         {
@@ -2729,7 +2736,7 @@ impl Worker {
         self.desired = d.clone();
         let Some(model) = d.model.clone().filter(|_| d.running) else {
             // 停止: デバイスを放す。エンジンはモデルと構成が同じなら次の開始で使い回す。
-            self.io = None;
+            self.close_io();
             if d.model.is_none() || d.engine_epoch != self.engine_epoch {
                 self.engine = None;
                 self.engine_epoch = d.engine_epoch;
@@ -2750,21 +2757,21 @@ impl Worker {
             return;
         };
         if d.engine_epoch != self.engine_epoch {
-            self.io = None;
+            self.close_io();
             self.engine = None;
             self.engine_epoch = d.engine_epoch;
         }
         let key = self.engine_key(&d, &model);
         let mut rebuilt = false;
         if self.engine.as_ref().is_none_or(|(k, _)| *k != key) {
+            // 先に経路を放す (デバイスを空ける)。
+            self.close_io();
             self.set_status(|s| {
                 s.state = State::Loading;
                 s.model = Some(model.clone());
                 s.route = d.route.clone();
                 s.last_error = None;
             });
-            // 先に経路を放す (デバイスを空ける)。
-            self.io = None;
             // 古いエンジン: HuBERT / RMVPE を使いまわせる相手 (EngineKey::shares_stages) なら、新しいエンジンが
             // できるまで残す。エンジンは「生きているストリームと条件が同じ段」だけを使いまわすので、先に捨てると
             // 全部を作り直すことになる。残している間は声のモデルの分 (と、長さが違えば HuBERT の分) だけ GPU メモリが
@@ -2928,7 +2935,7 @@ impl Worker {
                 .as_ref()
                 .is_none_or(|io| !io.route.same_main(&d.route) || io.model_rate != model_rate)
         {
-            self.io = None; // 先に閉じる (同じデバイスを開き直せるように)
+            self.close_io(); // 同じデバイスを開き直せるようにする
             self.set_status(|s| {
                 if let Some(b) = s.build.as_mut() {
                     b.stage = "opening_devices";
@@ -2947,7 +2954,6 @@ impl Worker {
                         p.reset();
                     }
                     self.sync_rates();
-                    self.shared.port.discard_input();
                     self.reset_perf();
                     self.set_status(|s| {
                         s.input_device = in_dev;
@@ -2984,6 +2990,11 @@ impl Worker {
                 self.applied_index = index;
             }
         }
+        self.shared.port.set_input_enabled(
+            self.io
+                .as_ref()
+                .is_some_and(|io| matches!(io.source, Source::Port)),
+        );
         self.set_status(|s| {
             s.state = State::Running;
             s.model = Some(model);
@@ -3066,10 +3077,6 @@ impl Worker {
         let per_ms = in_rate / 1000;
         let session = self.session;
         let io = self.io.as_mut()?;
-        // 入力経路がポートでないときは、届いた入力をためない
-        if !matches!(io.source, Source::Port) {
-            self.shared.port.discard_input();
-        }
         match &mut io.source {
             Source::Mic { consumer, .. } => {
                 let have = consumer.len();
@@ -3303,7 +3310,7 @@ impl Worker {
             }
         }
         // エンジンとデバイスはこのスレッドで解放する
-        self.io = None;
+        self.close_io();
         self.monitor = None;
         self.engine = None;
         self.sleep = None;
