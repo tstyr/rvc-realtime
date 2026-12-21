@@ -167,7 +167,7 @@ It holds the models, settings, shared models, GPU caches and logs. Use `--data-d
 
 ## Debug Studio
 
-Open **Debug Studio** under **More options** to sample inference times and audio queues while conversion is running. See the [capture guide](docs/debug-studio.md) for limits and measurement definitions.
+Open **Debug Studio** under **More options** to sample inference time, audio queues, and F0. Stop live conversion to replay a local WAV, inspect acoustic and neural features, or evaluate and listen to formant shifts. [Capture guide](docs/debug-studio.md), [formant experiments](docs/experiments/formant-optimization.md)
 
 ## API
 

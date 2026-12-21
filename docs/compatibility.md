@@ -12,3 +12,5 @@
 一部の RVC v2 チェックポイントは、保存時のメタデータに `typing.OrderedDict` 型への参照を含みます。この参照は v3 の制限付きパーサーでデータとして読み込めます。
 
 旧 WebUI 形式の 19 項目の設定は、標準 ContentVec の 12 層目と 768 次元が明記されている場合に読み込めます。出力層や特徴抽出器の異なるモデルは互換性エラーになります。
+
+Debug Studio の比較は 768 次元の標準 ContentVec が対象です。CPU は HuBERT の特徴と選択層を採取します。DirectML の特徴採取には INDEX による分割経路が必要で、レイヤー採取は CPU 側で計算する RMVPE log-mel を扱います。TensorRT と Metal は標準変換を使用できます。[デバッグ機能の検証範囲](debug-validation.md)

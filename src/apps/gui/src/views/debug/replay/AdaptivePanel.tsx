@@ -6,6 +6,7 @@ import { debugText } from "../strings";
 import { ADAPTIVE_VERSION, assess, type TrialWindow } from "./adaptiveMetrics";
 import { profileKey, runAdaptive, type MeasuredTake } from "./adaptiveRun";
 import { ReplayAudio } from "./ReplayPanel";
+import CandidateCharts from "./CandidateCharts";
 
 const PROFILE_KEY = "rvc-adaptive-formant-profile-v1";
 type Profile = { label: string; key: string; shift: number };
@@ -68,6 +69,7 @@ export default function AdaptivePanel({
   const [selected, setSelected] = useState(0);
   const [profile, setProfile] = useState(loadProfile);
   const [label, setLabel] = useState("");
+  const [ratings, setRatings] = useState<Record<number, { naturalness?: number; clarity?: number }>>({});
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   const baseline = takes[0];
@@ -81,6 +83,7 @@ export default function AdaptivePanel({
     setError("");
     setActivity("");
     setTakes([]);
+    setRatings({});
     setRecommendation(undefined);
     setSelected(0);
     setRunning(true);
@@ -129,6 +132,7 @@ export default function AdaptivePanel({
       version: ADAPTIVE_VERSION,
       recommendation,
       takes: takes.map(({ manifest, metrics }) => ({ manifest, metrics })),
+      listening_ratings: ratings,
     };
     saveBlob(
       new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
@@ -183,6 +187,19 @@ export default function AdaptivePanel({
       {baseline && (
         <>
           <p className="muted">{t.adaptiveLimits}</p>
+          {finished && (
+            <details>
+              <summary>{t.adaptiveCharts}</summary>
+              <p>
+                <span style={{ color: "#377dc0" }}>●</span> {t.adaptiveCalibration} ·{" "}
+                <span style={{ color: "#cb732f" }}>●</span> {t.adaptiveValidation}
+              </p>
+              <CandidateCharts
+                trials={takes.map(({ metrics }) => metrics)}
+                labels={[t.adaptiveChartDistance, t.adaptiveChartPitch, "RTF"]}
+              />
+            </details>
+          )}
           <div className="debug-table-scroll">
             <table>
               <thead>
@@ -247,6 +264,32 @@ export default function AdaptivePanel({
               <button onClick={saveProfile} disabled={!label.trim()}>
                 {t.adaptiveStore}
               </button>
+            </div>
+          )}
+          {finished && candidate && (
+            <div className="row">
+              {(["naturalness", "clarity"] as const).map((key) => (
+                <label key={key}>
+                  {key === "naturalness" ? t.adaptiveNaturalness : t.adaptiveClarity} ({selected}){" "}
+                  <select
+                    value={ratings[selected]?.[key] ?? ""}
+                    onChange={(event) => {
+                      const value = parseInt(event.target.value, 10) || undefined;
+                      setRatings((previous) => ({
+                        ...previous,
+                        [selected]: { ...previous[selected], [key]: value },
+                      }));
+                    }}
+                  >
+                    <option value="">{t.none}</option>
+                    {[1, 2, 3, 4, 5].map((score) => (
+                      <option key={score} value={score}>
+                        {score}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
             </div>
           )}
         </>
