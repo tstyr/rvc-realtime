@@ -50,6 +50,10 @@ pub struct ModelSettings {
     /// 無声部の保護 (0〜0.5。0.5 = 無効)。index 検索が効いていて F0 ありのモデルのときだけ効く:
     /// 無声フレームの特徴を「protect × 検索後 + (1 − protect) × 検索前」にする (0 で検索前に完全に戻す)。 [即時]
     pub protect: f64,
+    /// Experimental live HuBERT input shift, in semitone equivalents. Zero bypasses the preprocessor.
+    pub live_formant_shift: f64,
+    /// Slowly adapt around the selected shift on voiced audio when the worker has spare capacity.
+    pub live_formant_adaptive: bool,
 }
 
 impl Default for ModelSettings {
@@ -61,6 +65,8 @@ impl Default for ModelSettings {
             context_cs: 40,
             speaker_id: 0,
             protect: 0.5,
+            live_formant_shift: 0.0,
+            live_formant_adaptive: false,
         }
     }
 }
@@ -85,6 +91,11 @@ impl ModelSettings {
         }
         if !(0.0..=0.5).contains(&self.protect) {
             return Err(ServerCoreError::invalid("protect must be within 0..0.5"));
+        }
+        if !(-3.0..=3.0).contains(&self.live_formant_shift) {
+            return Err(ServerCoreError::invalid(
+                "live_formant_shift must be within -3..3",
+            ));
         }
         if !(1..=200).contains(&self.chunk_cs) {
             return Err(ServerCoreError::invalid(
@@ -400,7 +411,7 @@ mod tests {
         }
         assert_eq!(
             serde_json::to_string(&ModelSettings::default()).unwrap(),
-            r#"{"pitch_shift":0.0,"index_ratio":0.0,"chunk_sec":0.08,"context_sec":0.4,"speaker_id":0,"protect":0.5}"#
+            r#"{"pitch_shift":0.0,"index_ratio":0.0,"chunk_sec":0.08,"context_sec":0.4,"speaker_id":0,"protect":0.5,"live_formant_shift":0.0,"live_formant_adaptive":false}"#
         );
         for bad in ["0.085", "0.0801", "-0.01", "\"0.08\"", "1e300"] {
             assert!(

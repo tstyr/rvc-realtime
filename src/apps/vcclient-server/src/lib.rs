@@ -595,6 +595,7 @@ async fn info(State(app): State<App>) -> Api {
         "capabilities": {
             "index": server_core::CAPABILITY_INDEX,
             "protect": server_core::CAPABILITY_PROTECT,
+            "live_formant": true,
             "icon": true,
             // 音声デバイスを排他モードで開けるか (Windows だけ)。false なら route の input_exclusive / output_exclusive は無視される
             "exclusive_mode": server_core::CAPABILITY_EXCLUSIVE_MODE,

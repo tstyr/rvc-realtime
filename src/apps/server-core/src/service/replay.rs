@@ -16,8 +16,8 @@ mod trace;
 pub use trace::ReplayF0Trace;
 use trace::TraceBuilder;
 mod features;
+use super::formant;
 use features::{FeatureTrace, ReplayFeatureFrame};
-mod formant;
 mod layer;
 use layer::{LayerRequest, ReplayLayer};
 
