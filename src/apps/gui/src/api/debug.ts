@@ -22,6 +22,8 @@ export interface ReplayManifest {
   backend: "cpu" | "directml";
   description: string;
   settings: Settings;
+  has_f0: boolean;
+  index_revision: number | null;
   sample_rate: number;
   input_frames: number;
   output_frames: number;

@@ -32,12 +32,22 @@ function ReplayAudio({ file, takes }: { file: File; takes: Take[] }) {
     },
     [],
   );
+  useEffect(() => {
+    const current = source.current;
+    if (current && current.blob !== file && !takes.some(({ wav }) => wav === current.blob)) {
+      audio.current?.pause();
+      audio.current?.removeAttribute("src");
+      audio.current?.load();
+      URL.revokeObjectURL(current.url);
+      source.current = null;
+    }
+  }, [file, takes]);
 
   const play = (blob: Blob, skip: number) => {
     const player = audio.current;
     if (!player) return;
     if (source.current?.blob !== blob) {
-      const time = Math.max(0, player.currentTime - (source.current?.skip ?? 0));
+      const time = player.ended ? 0 : Math.max(0, player.currentTime - (source.current?.skip ?? 0));
       player.pause();
       if (source.current) URL.revokeObjectURL(source.current.url);
       const url = URL.createObjectURL(blob);
@@ -65,7 +75,7 @@ function ReplayAudio({ file, takes }: { file: File; takes: Take[] }) {
 }
 
 const overrides = [
-  { key: "pitch_shift", label: "targetShift", min: -48, max: 48, step: 0.1 },
+  { key: "pitch_shift", label: "replayPitch", min: -48, max: 48, step: 0.1 },
   { key: "index_ratio", label: "replayIndexRatio", min: 0, max: 1, step: 0.01 },
   { key: "protect", label: "replayProtect", min: 0, max: 0.5, step: 0.01 },
 ] as const;
@@ -239,7 +249,7 @@ export default function ReplayPanel({ onBack }: { onBack: () => void }) {
       </label>
       <div className="row">
         <label>
-          {t.backend}{" "}
+          {t.replayBackend}{" "}
           <select
             value={backend}
             onChange={(e) => setBackend(e.target.value)}
@@ -300,6 +310,24 @@ export default function ReplayPanel({ onBack }: { onBack: () => void }) {
                 {manifest.description} · {manifest.sample_rate} Hz ·{" "}
                 {(manifest.output_frames / manifest.sample_rate).toFixed(2)} s
               </p>
+              <div className="row muted" data-testid="replay-take-settings">
+                <span>
+                  {t.replayPitch}{" "}
+                  {manifest.has_f0 ? (manifest.settings.model?.pitch_shift ?? t.none) : t.none}
+                </span>
+                <span>
+                  {t.replayIndexRatio}{" "}
+                  {manifest.index_revision !== null
+                    ? (manifest.settings.model?.index_ratio ?? t.none)
+                    : t.none}
+                </span>
+                <span>
+                  {t.replayProtect}{" "}
+                  {manifest.has_f0 && manifest.index_revision !== null
+                    ? (manifest.settings.model?.protect ?? t.none)
+                    : t.none}
+                </span>
+              </div>
               <p className="muted">
                 {t.buildTime} {manifest.build_ms.toFixed(1)} ms · {t.replayTotalProcessing}{" "}
                 {manifest.process_ms.toFixed(1)} ms
