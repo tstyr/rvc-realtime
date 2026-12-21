@@ -134,6 +134,12 @@ export const ko: Dict = {
   monitor: "모니터",
   monitorNone: "없음 (모니터 끔)",
   monitorGain: "모니터 게인 (dB)",
+  noiseGate: "노이즈 게이트",
+  noiseGateHelp:
+    "입력 레벨(입력 게인 이후의 RMS)이 임계값보다 낮은 동안 입력을 무음으로 만든 뒤 변환합니다. 말하지 않을 때의 배경 잡음이 엔진 같은 소리로 변환되는 것을 막습니다. 말하지 않을 때 표시가 “닫힘”이 될 때까지 임계값을 올리세요.",
+  noiseGateThreshold: "노이즈 게이트 임계값 (dB)",
+  noiseGateOpen: "열림",
+  noiseGateClosed: "닫힘",
   monitorHelp: "변환된 음성을 주 출력과 별개로 두 번째 장치 (예: 헤드폰)에서도 재생합니다.",
   monitorOn: "모니터: {name}",
   monitorOff: "모니터: 끔",

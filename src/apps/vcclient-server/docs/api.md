@@ -172,6 +172,8 @@ SOLA、index 検索) はコア API の中で行われ、設定項目の名前と
 | `sola_sec` | 0.01 | 0〜0.10 | rebuild |
 | `input_gain_db`, `output_gain_db` | 0 | −60〜24 | immediate |
 | `monitor_gain_db` | 0 | −60〜24。モニタ出力の音量 (出力ゲインとは独立) | immediate |
+| `noise_gate` | false | ノイズゲート。入力 (入力ゲインの後) の 10 ms ごとの RMS が `noise_gate_db` 未満の区間を、保持 250 ms のあと 30 ms かけて 0 に絞ってから変換する。入力が「エンジンの遅延 + 文脈 + 1 チャンク」より長く閉じていたら出力も消す。素通しにも効く | immediate |
+| `noise_gate_db` | −50 | −100〜0 (dBFS、RMS)。メーターの `input_level_db` はピークなので、同じ音でも数 dB〜十数 dB 高く出る。`status.noise_gate_open` を見て決める | immediate |
 | `max_backlog_sec` | 0.40 | 0.05〜10.00。入力の滞留がこれを超えたら古い入力を捨てる | immediate |
 | `passthrough` | false | 変換せず素通し | immediate |
 | `prevent_sleep` | true | 変換が動いている間 (開始〜停止)、システムのアイドルスリープを抑止する | immediate |
@@ -404,6 +406,7 @@ TensorRT ならキャッシュの有無) での前回の実績 (`<data-dir>/buil
            "monitor_underruns", "monitor_overruns", "monitor_ms_last",
            "input_queue_ms", "output_queue_ms", "device_in_delay_ms", "device_out_delay_ms"},
   "input_level_db": -6.0, "output_level_db": -4.5,
+  "noise_gate_open": bool | null,
   "ws": {"session", "in_sample_rate", "out_sample_rate", "queued_ms", "dropped_ms", "blocks_sent"} | null,
   "last_error": "<最後のエラー>" | null,
   "process_priority": "normal" | "high", "process_priority_warning": "<変えられなかった理由>" | null,

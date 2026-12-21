@@ -136,6 +136,12 @@ export const de: Dict = {
   monitor: "Monitor",
   monitorNone: "Keiner (Monitor aus)",
   monitorGain: "Monitor-Verstärkung (dB)",
+  noiseGate: "Noise Gate",
+  noiseGateHelp:
+    "Schaltet den Eingang stumm, solange sein Pegel (RMS nach der Eingangsverstärkung) unter dem Schwellwert bleibt, damit Hintergrundgeräusche beim Schweigen nicht in ein motorähnliches Brummen umgewandelt werden. Erhöhen Sie den Schwellwert, bis die Anzeige beim Schweigen „geschlossen“ zeigt.",
+  noiseGateThreshold: "Schwellwert der Noise Gate (dB)",
+  noiseGateOpen: "offen",
+  noiseGateClosed: "geschlossen",
   monitorHelp:
     "Gibt die umgewandelte Stimme zusätzlich auf einem zweiten Gerät wieder (zum Beispiel auf Ihrem Kopfhörer), unabhängig von der Hauptausgabe.",
   monitorOn: "Monitor: {name}",

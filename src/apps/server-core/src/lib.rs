@@ -19,6 +19,7 @@ pub mod error;
 pub mod fetch;
 pub mod gpu_runtime;
 pub mod models;
+pub mod noise_gate;
 pub mod os;
 pub mod port;
 pub mod resample;

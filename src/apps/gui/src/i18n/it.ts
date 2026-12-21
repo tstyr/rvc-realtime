@@ -134,6 +134,12 @@ export const it: Dict = {
   monitor: "Monitor",
   monitorNone: "Nessuno (monitor disattivato)",
   monitorGain: "Guadagno del monitor (dB)",
+  noiseGate: "Noise gate",
+  noiseGateHelp:
+    "Silenzia l’ingresso finché il suo livello (RMS dopo il guadagno d’ingresso) resta sotto la soglia, così il rumore di fondo non viene convertito in un ronzio simile a un motore quando non parli. Alza la soglia finché l’indicatore mostra «chiuso» mentre sei in silenzio.",
+  noiseGateThreshold: "Soglia del noise gate (dB)",
+  noiseGateOpen: "aperto",
+  noiseGateClosed: "chiuso",
   monitorHelp:
     "Riproduce la voce convertita anche su un secondo dispositivo (per esempio le tue cuffie), indipendente dall'uscita principale.",
   monitorOn: "Monitor: {name}",

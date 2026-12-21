@@ -142,6 +142,12 @@ pub struct GlobalSettings {
     pub output_gain_db: f64,
     /// モニタ出力のゲイン (dB)。出力ゲインとは独立 (モニタには出力ゲインを掛けない)。 [即時]
     pub monitor_gain_db: f64,
+    /// ノイズゲート: 入力の RMS (10 ms ごと、入力ゲインの後) が `noise_gate_db` 未満の区間を、保持時間 250 ms のあと 0 に
+    /// 絞ってから変換する。長く閉じたままなら出力も消す ([`crate::noise_gate`])。話していない間の雑音が
+    /// エンジンのような音に変換されるのを防ぐ。 [即時]
+    pub noise_gate: bool,
+    /// ノイズゲートのしきい値 (dBFS、RMS)。 [即時]
+    pub noise_gate_db: f64,
     /// 入力の滞留がこれを超えたら古い入力を捨てる (秒)。 [即時]
     #[serde(rename = "max_backlog_sec", with = "centi")]
     pub max_backlog_cs: u32,
@@ -176,6 +182,8 @@ impl Default for GlobalSettings {
             input_gain_db: 0.0,
             output_gain_db: 0.0,
             monitor_gain_db: 0.0,
+            noise_gate: false,
+            noise_gate_db: -50.0,
             max_backlog_cs: 40,
             passthrough: false,
             prevent_sleep: true,
@@ -224,6 +232,11 @@ impl GlobalSettings {
                 )));
             }
         }
+        if !(-100.0..=0.0).contains(&self.noise_gate_db) {
+            return Err(ServerCoreError::invalid(
+                "noise_gate_db must be within -100..0 dB",
+            ));
+        }
         if !(0.0..=1024.0).contains(&self.gpu_cache_max_gb) {
             return Err(ServerCoreError::invalid(
                 "gpu_cache_max_gb must be within 0..1024",
@@ -253,8 +266,9 @@ impl GlobalSettings {
 
     pub fn effect(key: &str) -> Effect {
         match key {
-            "input_gain_db" | "output_gain_db" | "monitor_gain_db" | "passthrough"
-            | "max_backlog_sec" | "prevent_sleep" | "gpu_cache_max_gb" => Effect::Immediate,
+            "input_gain_db" | "output_gain_db" | "monitor_gain_db" | "noise_gate"
+            | "noise_gate_db" | "passthrough" | "max_backlog_sec" | "prevent_sleep"
+            | "gpu_cache_max_gb" => Effect::Immediate,
             _ => Effect::Rebuild,
         }
     }
@@ -455,5 +469,35 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+
+    #[test]
+    fn noise_gate_is_immediate_and_range_checked() {
+        let g = GlobalSettings::default();
+        assert_eq!((g.noise_gate, g.noise_gate_db), (false, -50.0));
+        // スライダーを動かすたびにエンジンを作り直さない
+        for key in ["noise_gate", "noise_gate_db"] {
+            assert_eq!(GlobalSettings::effect(key), Effect::Immediate, "{key}");
+        }
+        let (next, changed) = patched(
+            &g,
+            json!({"noise_gate": true, "noise_gate_db": -42.5})
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(changed, vec!["noise_gate", "noise_gate_db"]);
+        assert!(next.validate().is_ok());
+        for bad in [0.5, -100.5] {
+            assert!(
+                GlobalSettings {
+                    noise_gate_db: bad,
+                    ..Default::default()
+                }
+                .validate()
+                .is_err(),
+                "{bad}"
+            );
+        }
     }
 }

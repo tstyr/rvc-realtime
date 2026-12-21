@@ -135,6 +135,12 @@ export const ms: Dict = {
   monitor: "Monitor",
   monitorNone: "Tiada (monitor mati)",
   monitorGain: "Gandaan monitor (dB)",
+  noiseGate: "Get hingar",
+  noiseGateHelp:
+    "Menyenyapkan input selagi parasnya (RMS selepas gandaan input) kekal di bawah ambang, supaya hingar latar tidak ditukar menjadi bunyi dengung seperti enjin ketika anda tidak bercakap. Naikkan ambang sehingga penunjuk memaparkan “tertutup” ketika anda diam.",
+  noiseGateThreshold: "Ambang get hingar (dB)",
+  noiseGateOpen: "terbuka",
+  noiseGateClosed: "tertutup",
   monitorHelp:
     "Memainkan suara yang ditukar pada peranti kedua juga (contohnya fon kepala anda), berasingan daripada output utama.",
   monitorOn: "Monitor: {name}",

@@ -11,6 +11,7 @@ use crate::{
     error::{ServerCoreError, ServerCoreResult},
     logging::Burst,
     models::{ModelMeta, ModelStore, write_atomic},
+    noise_gate::NoiseGate,
     os::{self, Affinity, ProcessPriority, SleepInhibitor, ThreadPriority},
     port::{StreamPort, Take},
     resample::Resampler,
@@ -217,6 +218,8 @@ pub struct Status {
     /// 直近ブロックのピーク (dBFS、無音は -120)。
     pub input_level_db: f32,
     pub output_level_db: f32,
+    /// ノイズゲートが入力を通しているか (保持時間を含む)。ゲートが無効、または変換していない間は null。
+    pub noise_gate_open: Option<bool>,
     pub ws: Option<crate::port::PortStatus>,
     pub last_error: Option<String>,
     /// プロセスの実際の優先度クラス ("normal" / "high"。Windows 以外は常に "normal")。
@@ -885,6 +888,7 @@ impl ServerCore {
             perf: PerfStatus::default(),
             input_level_db: -120.0,
             output_level_db: -120.0,
+            noise_gate_open: None,
             ws: None,
             last_error: None,
             process_priority: os::process_priority(),
@@ -2024,6 +2028,8 @@ struct Worker {
     mic_dropped: u64,
     buf_in: Vec<f32>,
     buf_out: Vec<f32>,
+    /// ノイズゲート (設定 `noise_gate`)。レート・経路・クライアントが替わったら開いた状態に戻す。
+    gate: NoiseGate,
     applied_pitch: f32,
     applied_speaker: u32,
     applied_index: (f32, f32),
@@ -2071,6 +2077,7 @@ impl Worker {
             mic_dropped: 0,
             buf_in: Vec::new(),
             buf_out: Vec::new(),
+            gate: NoiseGate::default(),
             applied_pitch: 0.0,
             applied_speaker: 0,
             applied_index: (0.0, 0.5),
@@ -2739,6 +2746,7 @@ impl Worker {
                 s.route = d.route.clone();
                 s.input_device = None;
                 s.output_device = None;
+                s.noise_gate_open = None;
                 if self.engine.is_none() {
                     s.engine = None;
                 }
@@ -2937,6 +2945,7 @@ impl Worker {
                     self.io = Some(io);
                     self.io_fresh = true;
                     self.session = None;
+                    self.gate.reset();
                     if let Some((_, engine)) = self.engine.as_mut() {
                         let _ = engine.reset();
                     }
@@ -3044,6 +3053,7 @@ impl Worker {
         } else if new_session && id.is_some() {
             // 新しいクライアント: 変換の履歴を消して始める
             let _ = engine.reset();
+            self.gate.reset();
             if let Some(p) = self.pass.as_mut() {
                 p.reset();
             }
@@ -3146,6 +3156,10 @@ impl Worker {
             }
         }
         let in_db = level_db(&self.buf_in);
+        // ノイズゲート: 入力ゲインの後、変換 (と素通し) の前。メーターの値はゲート前の入力。
+        let gate_db = s.noise_gate.then_some(s.noise_gate_db as f32);
+        self.gate.set_rates(self.rates.0, self.rates.1);
+        self.gate.process_input(&mut self.buf_in, gate_db);
         let mut block = std::mem::take(&mut self.buf_out);
         block.clear();
         let mut error = None;
@@ -3167,6 +3181,17 @@ impl Worker {
             self.fail(e);
             return;
         }
+        // 入力が「エンジンの遅延 + 文脈 + 1 チャンク」より長く閉じていたら、出力も消す (文脈に残った音の名残を出さない)
+        let mute_after_ms = self
+            .engine
+            .as_ref()
+            .map(|(_, e)| {
+                let info = e.info();
+                ((info.latency_sec + info.context_sec + info.chunk_sec) * 1000.0).ceil() as u32
+            })
+            .unwrap_or(0)
+            .max(chunk_ms);
+        self.gate.process_output(&mut block, mute_after_ms);
         // モニタには、出力ゲインを掛ける前の音声を渡す (モニタの音量は monitor_gain_db だけで決まる)
         let out_rate = self.rates.1;
         let t_monitor = Instant::now();
@@ -3219,6 +3244,7 @@ impl Worker {
         st.perf = perf;
         st.input_level_db = in_db;
         st.output_level_db = out_db;
+        st.noise_gate_open = gate_db.map(|_| self.gate.is_open());
         if self.perf.blocks % 4 == 0 {
             st.revision += 1;
         }

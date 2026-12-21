@@ -134,6 +134,12 @@ export const la: Dict = {
   monitor: "Auscultatio",
   monitorNone: "Nulla (auscultatio exstincta)",
   monitorGain: "Amplificatio auscultationis (dB)",
+  noiseGate: "Porta strepitus",
+  noiseGateHelp:
+    "Introitum tacere facit dum gradus eius (RMS post amplificationem introitus) infra limen manet, ne strepitus ambiens in murmur machinae simile convertatur cum non loqueris. Limen attolle donec index «clausa» ostendat dum taces.",
+  noiseGateThreshold: "Limen portae strepitus (dB)",
+  noiseGateOpen: "aperta",
+  noiseGateClosed: "clausa",
   monitorHelp:
     "Vocem conversam etiam in altero instrumento reddit (exempli gratia in auscultabulis tuis), ab exitu praecipuo separatim.",
   monitorOn: "Auscultatio: {name}",
