@@ -171,8 +171,11 @@ pub struct EngineIndexStatus {
 pub struct PerfStatus {
     /// 現在のエンジン / 経路になってから変換したブロック数。
     pub blocks: u64,
-    /// 直近 (最大 512 ブロック) の 1 ブロックあたり処理時間 (変換 (周波数変換を含む) + 出力渡し)。
+    /// パーセンタイルの集計に使った直近ブロック数 (最大 512)。
+    pub proc_window_blocks: usize,
+    /// 直近の 1 ブロックあたり処理時間 (変換 (周波数変換を含む) + 出力渡し)。
     pub proc_ms_p50: f64,
+    pub proc_ms_p95: f64,
     pub proc_ms_p99: f64,
     pub proc_ms_max: f64,
     pub proc_ms_last: f64,
@@ -3196,7 +3199,9 @@ impl Worker {
         }
         let mut sorted = self.times.clone();
         sorted.sort_by(|a, b| a.total_cmp(b));
+        self.perf.proc_window_blocks = sorted.len();
         self.perf.proc_ms_p50 = sorted[sorted.len() / 2];
+        self.perf.proc_ms_p95 = sorted[(sorted.len() * 95 / 100).min(sorted.len() - 1)];
         self.perf.proc_ms_p99 =
             sorted[((sorted.len() as f64 * 0.99) as usize).min(sorted.len() - 1)];
         self.perf.proc_ms_max = self.perf.proc_ms_max.max(ms);
