@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | 0 | 既存の互換性・診断・音声経路修正を統合 | [PR #10](https://github.com/tstyr/rvc-realtime/pull/10) の CPU CI・Windows ZIP とローカル GUI 検査が成功 |
 | 1 | デバッグメニュー、能力の取得、採取と解除 | [PR #11](https://github.com/tstyr/rvc-realtime/pull/11) の [CPU CI](https://github.com/tstyr/rvc-realtime/actions/runs/50817178552)・[Windows build](https://github.com/tstyr/rvc-realtime/actions/runs/50817178345) が成功 |
-| 2 | 推論速度、音声バッファ、F0 比較 | [PR #12](https://github.com/tstyr/rvc-realtime/pull/12) の CPU CI・Windows build が成功。処理時間・キューの時系列、段別時間、CSV・JSON を実装。CPU / DirectML の実推論 F0 採取を追加。独立した波形推定との同期は未対応 |
+| 2 | 推論速度、音声バッファ、F0 比較 | [PR #12](https://github.com/tstyr/rvc-realtime/pull/12) で処理時間・キューの時系列と段別時間を実装。[PR #14](https://github.com/tstyr/rvc-realtime/pull/14) で CPU / DirectML の実推論 F0 採取とエクスポートを追加。独立した波形推定との同期は未対応 |
 | 3 | スペクトログラム、フォルマント追跡、リプレイ | [PR #13](https://github.com/tstyr/rvc-realtime/pull/13) でローカル WAV の解析と A/B 再生を実装。録音と同一パイプラインでの再変換は未対応 |
 | 4 | INDEX Explorer | 未着手 |
 | 5 | HuBERT 特徴量、モデル間比較、実験管理 | 未着手 |
@@ -43,6 +43,8 @@ WAV のパーサー、STFT のピークと dBFS、ダウンサンプリング、
 
 ## 実推論 F0
 
-CPU と DirectML で、補間前の RMVPE 推定と合成に実際に渡した連続 F0・離散ピッチを採取できます。CORE API の出力をループバック経由で 1 窓最大 128 フレームに制限して表示します。入力座標と合成末尾の境界を保持し、両方が有声の対応フレームからシフト量と設定との差を計算します。
+CPU と DirectML で、補間前の RMVPE 推定と合成に実際に渡した連続 F0・離散ピッチを採取できます。コア API の出力をループバック経由で 1 窓最大 128 フレームに制限して表示します。入力座標と合成末尾の境界を保持し、両方が有声の対応フレームからシフト量と設定との差を計算します。
+
+`c3ccea2` の [CPU CI](https://github.com/tstyr/rvc-realtime/actions/runs/50825294117) と [Windows build](https://github.com/tstyr/rvc-realtime/actions/runs/50825294361) が成功しました。CPU CI はローリング・全窓のフレーム整列、採取上限、負の時刻、非有限値をモデルなしで検証しました。Windows では server-core 38 件と HTTP / WebSocket ハーネス 7 件が成功しました。モデルを使う実機試験は合成入力で別に実施し、結果を [PR #14 の検証欄](https://github.com/tstyr/rvc-realtime/pull/14) に記録します。
 
 次は同一変換の元入力と最終出力波形を、明示的に開始する診断またはローカル再変換から揃えて取得し、独立推定した F0 と同じ時間軸に表示します。波形との同期、オクターブ誤り候補、ビブラート比較は未実装です。
