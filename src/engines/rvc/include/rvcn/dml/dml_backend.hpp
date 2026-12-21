@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -29,6 +30,12 @@ void release(T*& p) {
   if (p) p->Release();
   p = nullptr;
 }
+struct ReleaseCom {
+  template <class T>
+  void operator()(T* ptr) const { ptr->Release(); }
+};
+template <class T>
+using ComOwner = std::unique_ptr<T, ReleaseCom>;
 inline double qpc_ms() {
   static LARGE_INTEGER f = [] { LARGE_INTEGER x; QueryPerformanceFrequency(&x); return x; }();
   LARGE_INTEGER c;
@@ -153,7 +160,8 @@ struct Device {
     release(d3d);
   }
 
-  ID3D12Resource* buffer(UINT64 size, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state) {
+  ID3D12Resource* buffer(UINT64 size, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_FLAGS flags,
+                         D3D12_RESOURCE_STATES state, const char* purpose) {
     D3D12_HEAP_PROPERTIES hp{};
     hp.Type = heap;
     D3D12_RESOURCE_DESC rd{};
@@ -166,8 +174,25 @@ struct Device {
     rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     rd.Flags = flags;
     ID3D12Resource* r = nullptr;
-    chk(d3d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, state, nullptr, IID_PPV_ARGS(&r)),
-        "CreateCommittedResource");
+    const HRESULT hr = d3d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, state, nullptr, IID_PPV_ARGS(&r));
+    if (FAILED(hr)) {
+      const char* heap_name = heap == D3D12_HEAP_TYPE_DEFAULT ? "default" :
+                              heap == D3D12_HEAP_TYPE_UPLOAD ? "upload" : "readback";
+      DXGI_QUERY_VIDEO_MEMORY_INFO local{};
+      const bool local_known = adapter3 &&
+          SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local));
+      char budget[72] = "local usage and budget unavailable";
+      if (local_known)
+        std::snprintf(budget, sizeof budget, "local usage %.1f / budget %.1f MiB",
+                      double(local.CurrentUsage) / 1048576.0, double(local.Budget) / 1048576.0);
+      char operation[300];
+      std::snprintf(operation, sizeof operation, "DirectML (%s) allocating %s, %.1f MiB on the %s heap, %s",
+                    adapter_name.c_str(), purpose, double(rd.Width) / 1048576.0, heap_name, budget);
+      char message[375];
+      std::snprintf(message, sizeof message, "%s failed (HRESULT 0x%08lx)", operation,
+                    static_cast<unsigned long>(hr));
+      throw std::runtime_error(message);
+    }
     return r;
   }
   void transition(ID3D12Resource* r, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {
@@ -606,7 +631,7 @@ class Runner {
   UINT64 persistent_bytes = 0, temporary_bytes = 0, const_bytes = 0, fixed_bytes = 0;
   UINT n_nodes = 0;
 
-  Runner(Device& dv, Emitted& g) : dv_(dv), elem_(g.elem()) {
+  Runner(Device& dv, Emitted& g) : Runner(dv, g.elem()) {
     n_nodes = UINT(g.ops.size());
     const_bytes = g.blob.size();
     // ---- compile ----
@@ -639,9 +664,10 @@ class Runner {
     t0 = qpc_ms();
     // ---- initialise (constants move into DirectML's persistent resource) ----
     IDMLCompiledOperator* ops[1] = {op_};
-    IDMLOperatorInitializer* init = nullptr;
-    chk(dv.dml->CreateOperatorInitializer(1, ops, IID_PPV_ARGS(&init)), "CreateOperatorInitializer");
-    const DML_BINDING_PROPERTIES pi = binding_properties(init), pe = binding_properties(op_);
+    IDMLOperatorInitializer* raw_init = nullptr;
+    chk(dv.dml->CreateOperatorInitializer(1, ops, IID_PPV_ARGS(&raw_init)), "CreateOperatorInitializer");
+    ComOwner<IDMLOperatorInitializer> init(raw_init);
+    const DML_BINDING_PROPERTIES pi = binding_properties(init.get()), pe = binding_properties(op_);
     persistent_bytes = pe.PersistentResourceSize;
     temporary_bytes = pe.TemporaryResourceSize;
     D3D12_DESCRIPTOR_HEAP_DESC hd{};
@@ -655,46 +681,52 @@ class Runner {
     const D3D12_RESOURCE_FLAGS UA = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     const D3D12_RESOURCE_STATES S_UA = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 
-    ID3D12Resource* c_up = nullptr;
-    ID3D12Resource* c_gpu = nullptr;
-    ID3D12Resource* init_tmp = nullptr;
-    ID3D12Resource* f_up = nullptr;
     fixed_bytes = g.fblob.size();
     if (!g.fblob.empty()) {
-      f_up = dv.buffer(g.fblob.size(), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+      ComOwner<ID3D12Resource> upload(
+          dv.buffer(fixed_bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE,
+                    D3D12_RESOURCE_STATE_GENERIC_READ, "fixed constants staging"));
       void* p = nullptr;
-      chk(f_up->Map(0, nullptr, &p), "Map(fixed)");
-      std::memcpy(p, g.fblob.data(), g.fblob.size());
-      f_up->Unmap(0, nullptr);
-      fixed_ = dv.buffer(g.fblob.size(), D3D12_HEAP_TYPE_DEFAULT, UA, D3D12_RESOURCE_STATE_COPY_DEST);
-      dv.list->CopyBufferRegion(fixed_, 0, f_up, 0, g.fblob.size());
+      chk(upload->Map(0, nullptr, &p), "Map(fixed)");
+      std::memcpy(p, g.fblob.data(), size_t(fixed_bytes));
+      upload->Unmap(0, nullptr);
+      std::vector<uint8_t>().swap(g.fblob);
+      fixed_ = dv.buffer(fixed_bytes, D3D12_HEAP_TYPE_DEFAULT, UA, D3D12_RESOURCE_STATE_COPY_DEST, "fixed constants");
+      dv.list->CopyBufferRegion(fixed_, 0, upload.get(), 0, fixed_bytes);
       dv.transition(fixed_, D3D12_RESOURCE_STATE_COPY_DEST, S_UA);
+      dv.submit_wait();
     }
+    ComOwner<ID3D12Resource> owned;
     if (!g.blob.empty()) {
-      c_up = dv.buffer(g.blob.size(), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+      // DML permits UPLOAD resources for owned tensors during initialization.
+      // The initializer copies them into its persistent resource before the fence.
+      owned.reset(dv.buffer(const_bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE,
+                            D3D12_RESOURCE_STATE_GENERIC_READ, "owned weights"));
       void* p = nullptr;
-      chk(c_up->Map(0, nullptr, &p), "Map(constants)");
-      std::memcpy(p, g.blob.data(), g.blob.size());
-      c_up->Unmap(0, nullptr);
-      c_gpu = dv.buffer(g.blob.size(), D3D12_HEAP_TYPE_DEFAULT, UA, D3D12_RESOURCE_STATE_COPY_DEST);
-      dv.list->CopyBufferRegion(c_gpu, 0, c_up, 0, g.blob.size());
-      dv.transition(c_gpu, D3D12_RESOURCE_STATE_COPY_DEST, S_UA);
+      chk(owned->Map(0, nullptr, &p), "Map(constants)");
+      std::memcpy(p, g.blob.data(), size_t(const_bytes));
+      owned->Unmap(0, nullptr);
+      std::vector<uint8_t>().swap(g.blob);
     }
-    if (pe.PersistentResourceSize) persistent_ = dv.buffer(pe.PersistentResourceSize, D3D12_HEAP_TYPE_DEFAULT, UA, S_UA);
-    if (pi.TemporaryResourceSize) init_tmp = dv.buffer(pi.TemporaryResourceSize, D3D12_HEAP_TYPE_DEFAULT, UA, S_UA);
+    if (pe.PersistentResourceSize)
+      persistent_ = dv.buffer(pe.PersistentResourceSize, D3D12_HEAP_TYPE_DEFAULT, UA, S_UA, "persistent weights");
     {
-      DML_BINDING_TABLE_DESC bt{init, cpu0, gpu0, pi.RequiredDescriptorCount};
-      IDMLBindingTable* tab = nullptr;
-      chk(dv.dml->CreateBindingTable(&bt, IID_PPV_ARGS(&tab)), "CreateBindingTable(init)");
+      ComOwner<ID3D12Resource> init_tmp;
+      if (pi.TemporaryResourceSize)
+        init_tmp.reset(dv.buffer(pi.TemporaryResourceSize, D3D12_HEAP_TYPE_DEFAULT, UA, S_UA, "initialization scratch"));
+      DML_BINDING_TABLE_DESC bt{init.get(), cpu0, gpu0, pi.RequiredDescriptorCount};
+      IDMLBindingTable* raw_table = nullptr;
+      chk(dv.dml->CreateBindingTable(&bt, IID_PPV_ARGS(&raw_table)), "CreateBindingTable(init)");
+      ComOwner<IDMLBindingTable> tab(raw_table);
       std::vector<DML_BUFFER_BINDING> bb(g.inputs.size());
       for (size_t i = 0; i < bb.size(); ++i)
-        bb[i] = g.inputs[i].owned ? DML_BUFFER_BINDING{c_gpu, g.inputs[i].offset, g.inputs[i].bytes}
+        bb[i] = g.inputs[i].owned ? DML_BUFFER_BINDING{owned.get(), g.inputs[i].offset, g.inputs[i].bytes}
                                   : DML_BUFFER_BINDING{nullptr, 0, 0};
       const DML_BUFFER_ARRAY_BINDING arr{UINT(bb.size()), bb.data()};
       const DML_BINDING_DESC in{DML_BINDING_TYPE_BUFFER_ARRAY, &arr};
       tab->BindInputs(1, &in);
       if (init_tmp) {
-        const DML_BUFFER_BINDING b{init_tmp, 0, pi.TemporaryResourceSize};
+        const DML_BUFFER_BINDING b{init_tmp.get(), 0, pi.TemporaryResourceSize};
         const DML_BINDING_DESC d{DML_BINDING_TYPE_BUFFER, &b};
         tab->BindTemporaryResource(&d);
       }
@@ -705,15 +737,11 @@ class Runner {
       }
       ID3D12DescriptorHeap* hs[] = {heap_};
       dv.list->SetDescriptorHeaps(1, hs);
-      dv.recorder->RecordDispatch(dv.list, init, tab);
+      dv.recorder->RecordDispatch(dv.list, init.get(), tab.get());
       dv.submit_wait();
-      tab->Release();
     }
-    release(init_tmp);
-    release(c_gpu);
-    release(c_up);
-    release(f_up);
-    init->Release();
+    owned.reset();
+    init.reset();
 
     // ---- execution resources and bindings ----
     for (const auto& in : g.inputs)
@@ -721,12 +749,13 @@ class Runner {
     in_bytes_ = g.in_bytes ? g.in_bytes : 256;
     out_elems_ = g.out_elems;
     out_bytes_ = Emitted::align(UINT64(out_elems_) * elem_, 4);
-    up_ = dv.buffer(in_bytes_, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
-    in_ = dv.buffer(in_bytes_, D3D12_HEAP_TYPE_DEFAULT, UA, S_UA);
-    out_ = dv.buffer(out_bytes_, D3D12_HEAP_TYPE_DEFAULT, UA, S_UA);
-    rb_ = dv.buffer(out_bytes_, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
-    ts_ = dv.buffer(256, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
-    if (pe.TemporaryResourceSize) temp_ = dv.buffer(pe.TemporaryResourceSize, D3D12_HEAP_TYPE_DEFAULT, UA, S_UA);
+    up_ = dv.buffer(in_bytes_, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ, "input staging");
+    in_ = dv.buffer(in_bytes_, D3D12_HEAP_TYPE_DEFAULT, UA, S_UA, "input");
+    out_ = dv.buffer(out_bytes_, D3D12_HEAP_TYPE_DEFAULT, UA, S_UA, "output");
+    rb_ = dv.buffer(out_bytes_, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, "output readback");
+    ts_ = dv.buffer(256, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, "timestamps");
+    if (pe.TemporaryResourceSize)
+      temp_ = dv.buffer(pe.TemporaryResourceSize, D3D12_HEAP_TYPE_DEFAULT, UA, S_UA, "inference scratch");
     chk(up_->Map(0, nullptr, reinterpret_cast<void**>(&up_map_)), "Map(upload)");
     chk(rb_->Map(0, nullptr, reinterpret_cast<void**>(&rb_map_)), "Map(readback)");
     chk(ts_->Map(0, nullptr, reinterpret_cast<void**>(&ts_map_)), "Map(timestamps)");
@@ -911,6 +940,8 @@ class Runner {
   }
 
  private:
+  // Delegation makes the destructor release initialized members if allocation throws in the public constructor.
+  Runner(Device& dv, UINT elem) : dv_(dv), elem_(elem) {}
   Device& dv_;
   UINT elem_;
   IDMLCompiledOperator* op_ = nullptr;
