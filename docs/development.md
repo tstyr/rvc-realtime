@@ -9,7 +9,9 @@ bash src/apps/vcclient-server/tools/build_windows.sh --locked
 bash tools/package/package_windows.sh
 ```
 
-1 行目はサーバーと確認用ツールを `src/apps/vcclient-server/target/x86_64-pc-windows-gnu/release/dist/` に生成します。2 行目は GUI を含む ZIP を `dist-package/` に出力します。Actions の `build` を手動起動する場合は Windows を選び、`release_tag` を空にするとビルド成果物として取得できます。
+1 行目はサーバーと確認用ツールを `src/apps/vcclient-server/target/x86_64-pc-windows-gnu/release/dist/` に生成します。2 行目は GUI を含む ZIP を `dist-package/` に出力します。
+
+GitHub Actions の **Windows build** は、PR と `main` への push で Windows x64 の ZIP を自動生成します。手動でも実行でき、実行結果の **Artifacts** から ZIP を 7 日間取得できます。`v` で始まるタグを push するか、手動実行時に `release_tag` を指定すると、ZIP を下書きのリリースに添付します。
 
 ## 隔離起動
 
