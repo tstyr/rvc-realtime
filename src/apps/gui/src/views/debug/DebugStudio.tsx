@@ -261,7 +261,7 @@ export default function DebugStudio({ onClose }: { onClose: () => void }) {
     <Dialog title={channel ? t[channel] : t.title} onClose={onClose} wide>
       {channel === "replay" ? (
         <Suspense fallback={<p role="status">{t.loading}</p>}>
-          <ReplayPanel onBack={() => setChannel(null)} />
+          <ReplayPanel onBack={() => setChannel(null)} allowF0={capabilities?.replay_f0 === true} />
         </Suspense>
       ) : channel === "alignedPitch" ? (
         <Suspense fallback={<p role="status">{t.loading}</p>}>

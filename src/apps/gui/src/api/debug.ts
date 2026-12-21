@@ -8,6 +8,7 @@ export interface DebugCapabilities {
   sample_interval_ms: number;
   session_limit_ms: number;
   replay?: boolean;
+  replay_f0?: boolean;
 }
 
 export interface ReplayOptions {
@@ -15,6 +16,21 @@ export interface ReplayOptions {
   pitch_shift?: number;
   index_ratio?: number;
   protect?: number;
+  capture_f0?: boolean;
+}
+
+export interface ReplayF0Trace {
+  schema_version: 1;
+  kind: "replay_f0";
+  sample_rate: 16000;
+  hop_samples: 160;
+  wave_sample_rate: number;
+  input_frames: number;
+  output_frames: number;
+  latency_samples: number;
+  pitch_shift: number;
+  captured_chunks: number;
+  frames: [raw: number | null, conditioning: number | null, coarse: number | null][];
 }
 
 export interface ReplayManifest {
@@ -36,7 +52,7 @@ export interface ReplayManifest {
 
 export type ReplayMessage =
   | { type: "progress"; progress: { input_frames: number; processed_frames: number; engine_ready: boolean } }
-  | { type: "result"; manifest: ReplayManifest }
+  | { type: "result"; manifest: ReplayManifest; f0_trace?: ReplayF0Trace | null }
   | { type: "error"; code: string };
 
 export interface DebugContext {

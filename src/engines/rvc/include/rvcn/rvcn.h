@@ -277,6 +277,10 @@ RVCN_API int rvcn_stream_process(rvcn_stream* s, const float* in, int32_t n_in, 
  * back by latency_sec comes out).  The zeros count as input in rvcn_stream_position.  Output is written like in
  * rvcn_stream_process (what does not fit stays pending).  The stream can be used further afterwards. */
 RVCN_API int rvcn_stream_flush(rvcn_stream* s, float* out, int32_t out_capacity, int32_t* n_out);
+/* Advances the same end-of-input operation by at most one chunk. Drain its pending samples with
+ * rvcn_stream_process(s, NULL, 0, ...). *done is 1 when all padding has been computed, independent of
+ * pending output. A subsequent flush finishes the same target. Nonempty input starts a new target. */
+RVCN_API int rvcn_stream_flush_step(rvcn_stream* s, int32_t* done);
 /* Upper bound of the output samples available to a call of rvcn_stream_process with n_in input samples made now
  * (pending output included).  Negative n_in: error code. */
 RVCN_API int64_t rvcn_stream_output_bound(const rvcn_stream* s, int64_t n_in);

@@ -738,6 +738,15 @@ impl Engine {
         self.process(&[])
     }
 
+    /// Advance the same end-of-input operation by at most one chunk and return pending output.
+    /// The boolean reports whether the padding is complete. Query the F0 snapshot between steps.
+    pub fn flush_step(&mut self) -> Result<(&[f32], bool)> {
+        let mut done = 0;
+        // SAFETY: raw is owned by self and done is writable.
+        check(unsafe { sys::rvcn_stream_flush_step(self.raw.as_ptr(), &mut done) })?;
+        self.process(&[]).map(|audio| (audio, done != 0))
+    }
+
     /// いま `n_in` サンプルを渡したときに受け取れる出力サンプル数 (保持中の出力を含む)。
     pub fn output_bound(&self, n_in: usize) -> usize {
         // SAFETY: raw は有効。

@@ -42,7 +42,7 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-target
         run: |
           rustup toolchain install 1.96.1 --profile minimal --component rustfmt
-          for manifest in src/apps/server-core/Cargo.toml src/apps/vcclient-server/Cargo.toml; do
+          for manifest in src/crates/rvcn/Cargo.toml src/apps/server-core/Cargo.toml src/apps/vcclient-server/Cargo.toml; do
             cargo +1.96.1 fmt --manifest-path "$manifest" --check
             cargo +1.96.1 test --locked --manifest-path "$manifest"
           done

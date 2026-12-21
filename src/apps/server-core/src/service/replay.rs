@@ -12,6 +12,10 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+mod trace;
+pub use trace::ReplayF0Trace;
+use trace::TraceBuilder;
+
 pub const MAX_REPLAY_SECONDS: usize = 30;
 const SEED: u64 = 42;
 
@@ -22,6 +26,7 @@ pub struct ReplayOptions {
     pub pitch_shift: Option<f64>,
     pub index_ratio: Option<f64>,
     pub protect: Option<f64>,
+    pub capture_f0: bool,
 }
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -59,6 +64,7 @@ pub struct ReplayManifest {
 pub struct ReplayResult {
     pub manifest: ReplayManifest,
     pub output: Vec<f32>,
+    pub f0_trace: Option<ReplayF0Trace>,
 }
 
 struct ReplayLease<'a>(&'a AtomicBool);
@@ -158,6 +164,7 @@ impl ServerCore {
         let input_pcm_sha256 = format!("{:x}", digest.finalize());
         let start = Instant::now();
         let started_unix_ms = unix_ms();
+        let capture_f0 = options.capture_f0;
         let shared_models = self.shared_models.status();
 
         let (snapshot, key, lease) = {
@@ -252,6 +259,8 @@ impl ServerCore {
         let mut gate = NoiseGate::default();
         gate.set_rates(sample_rate, sample_rate);
         let input_frames = input.len();
+        let mut trace =
+            (capture_f0 && info.has_f0).then(|| TraceBuilder::new(input_frames, sample_rate));
         let mut current = ReplayProgress {
             input_frames,
             processed_frames: 0,
@@ -273,18 +282,33 @@ impl ServerCore {
                 mute_after_ms,
                 out_gain,
             )?;
+            if let Some(trace) = &mut trace {
+                trace.collect(&engine);
+            }
             current.processed_frames += block.len();
             progress(current);
         }
         ensure_current()?;
-        append_output(
-            &mut output,
-            engine.flush()?,
-            limit,
-            &mut gate,
-            mute_after_ms,
-            out_gain,
-        )?;
+        if let Some(trace) = &mut trace {
+            loop {
+                ensure_current()?;
+                let (tail, done) = engine.flush_step()?;
+                append_output(&mut output, tail, limit, &mut gate, mute_after_ms, out_gain)?;
+                trace.collect(&engine);
+                if done {
+                    break;
+                }
+            }
+        } else {
+            append_output(
+                &mut output,
+                engine.flush()?,
+                limit,
+                &mut gate,
+                mute_after_ms,
+                out_gain,
+            )?;
+        }
         ensure_current()?;
         if output.len() != limit {
             return Err(ServerCoreError::new(
@@ -293,6 +317,14 @@ impl ServerCore {
             ));
         }
         let process_ms = process_start.elapsed().as_secs_f64() * 1000.0;
+        let f0_trace = trace.and_then(|trace| {
+            trace.finish(
+                sample_rate,
+                input_frames,
+                nominal_latency,
+                snapshot.model_settings.pitch_shift,
+            )
+        });
         Ok(ReplayResult {
             manifest: ReplayManifest {
                 schema_version: 1,
@@ -322,6 +354,7 @@ impl ServerCore {
                 chunks: engine.position().chunks,
             },
             output,
+            f0_trace,
         })
     }
 }

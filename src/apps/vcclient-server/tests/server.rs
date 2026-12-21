@@ -235,6 +235,7 @@ async fn debug_capabilities_require_auth_and_stopped_capture_is_rejected() {
     assert_eq!(authorized.0, 200);
     assert_eq!(json_of(&authorized)["schema_version"], 1);
     assert_eq!(json_of(&authorized)["replay"], true);
+    assert_eq!(json_of(&authorized)["replay_f0"], true);
     assert_eq!(
         json_of(&authorized)["channels"],
         json!(["performance", "buffers", "pitch"])
