@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assess, COARSE_SHIFTS, quantile, recommend } from "../src/views/debug/replay/adaptiveMetrics.ts";
+import {
+  assess,
+  calibrationCandidates,
+  COARSE_SHIFTS,
+  quantile,
+  recommend,
+} from "../src/views/debug/replay/adaptiveMetrics.ts";
 
 const window = {
   distance: 100,
@@ -51,4 +57,18 @@ test("missing data remains missing and cannot create a recommendation", () => {
     assess({ ...candidate, holdout: { ...candidate.holdout, hits: 14 } }, baseline),
     "insufficient",
   );
+});
+
+test("only calibration ranks the shortlist, even when holdout data exists", () => {
+  const failedValidation = { ...candidate, holdout: { ...window, distance: 108 } };
+  const validationOnly = { ...candidate, shift: 2, calibration: { ...window, distance: 101 } };
+  const pending = { ...baseline, holdout: null };
+  assert.deepEqual(
+    calibrationCandidates([pending, failedValidation, validationOnly]).map((row) => row.shift),
+    [-1],
+  );
+  assert.equal(assess(failedValidation, pending), "unvalidated");
+  assert.equal(recommend([pending, failedValidation]), null);
+  assert.equal(recommend([baseline, failedValidation, validationOnly]), 0);
+  assert.equal(assess({ ...candidate, holdout_rtf: 1.3 }, { ...baseline, holdout_rtf: 0.8 }), "time");
 });

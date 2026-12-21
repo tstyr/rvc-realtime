@@ -13,9 +13,12 @@ export default function CandidateCharts({
     const draw = () => {
       const values = [...trials].sort((a, b) => a.shift - b.shift);
       const series = [
-        [(row: TrialMetrics) => row.calibration.distance, (row: TrialMetrics) => row.holdout.distance],
-        [(row: TrialMetrics) => row.calibration.p95, (row: TrialMetrics) => row.holdout.p95],
-        [(row: TrialMetrics) => row.rtf],
+        [
+          (row: TrialMetrics) => row.calibration.distance,
+          (row: TrialMetrics) => row.holdout?.distance ?? null,
+        ],
+        [(row: TrialMetrics) => row.calibration.p95, (row: TrialMetrics) => row.holdout?.p95 ?? null],
+        [(row: TrialMetrics) => row.rtf, (row: TrialMetrics) => row.holdout_rtf ?? null],
       ];
       series.forEach((metric, i) => {
         const canvas = refs.current[i];
