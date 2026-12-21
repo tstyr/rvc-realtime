@@ -2,21 +2,33 @@ import { useEffect, useMemo, useRef } from "react";
 import type { ReplayFeatureFrame } from "../../../api/debug";
 import { useStore } from "../../../store";
 import { debugText } from "../strings";
-import { projectShared } from "./featurePca";
+import { projectDistributions, projectShared } from "./featurePca";
 import { quantile } from "./adaptiveMetrics";
 
 export default function SharedFeaturePlot({
   frames,
   reference,
   stage,
+  independent = false,
+  showDistances = true,
 }: {
   frames: ReplayFeatureFrame[];
   reference: ReplayFeatureFrame[];
   stage: "input" | "mixed" | "protected";
+  independent?: boolean;
+  showDistances?: boolean;
 }) {
   const t = debugText(useStore((store) => store.lang));
   const canvas = useRef<HTMLCanvasElement>(null);
   const projections = useMemo(() => {
+    if (independent) {
+      const vectors = (series: ReplayFeatureFrame[]) =>
+        series.flatMap((frame) => {
+          const values = frame[stage];
+          return values ? [values] : [];
+        });
+      return projectDistributions(vectors(frames), vectors(reference));
+    }
     const key = ({ sample, source_sample }: ReplayFeatureFrame) => `${sample}/${source_sample}`;
     const byTime = new Map(reference.map((frame) => [key(frame), frame]));
     const first: number[][] = [];
@@ -29,7 +41,7 @@ export default function SharedFeaturePlot({
       }
     }
     return projectShared(first, second);
-  }, [frames, reference, stage]);
+  }, [frames, reference, stage, independent]);
   const distance = (series: ReplayFeatureFrame[]) => {
     const values = series
       .filter((frame) => frame.hits.length)
@@ -91,7 +103,7 @@ export default function SharedFeaturePlot({
           <canvas
             ref={canvas}
             className="debug-plot debug-index-plot"
-            aria-label={t.sharedFeatures}
+            aria-label={independent ? t.replayPairShared : t.sharedFeatures}
             data-testid="feature-shared-pca"
           />
           <p>
@@ -101,9 +113,12 @@ export default function SharedFeaturePlot({
       ) : (
         <p>{t.none}</p>
       )}
-      <p className="muted">
-        {t.sharedDistance} · {t.sharedCurrent} {distance(frames)} · {t.featureOtherTake} {distance(reference)}
-      </p>
+      {showDistances && (
+        <p className="muted">
+          {t.sharedDistance} · {t.sharedCurrent} {distance(frames)} · {t.featureOtherTake}{" "}
+          {distance(reference)}
+        </p>
+      )}
     </section>
   );
 }

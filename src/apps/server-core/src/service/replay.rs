@@ -66,6 +66,8 @@ pub struct ReplayManifest {
     pub has_f0: bool,
     pub index_revision: Option<u64>,
     pub model_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature_extractor_sha256: Option<String>,
     pub index_sha256: Option<String>,
     pub input_pcm_sha256: String,
     pub sample_rate: u32,
@@ -293,6 +295,9 @@ impl ServerCore {
         config.out_sample_rate = Some(sample_rate);
         config.seed = Some(SEED);
         let model_sha256 = checksum(&config.synth, &stopped)?;
+        let feature_extractor_sha256 = capture_features
+            .then(|| checksum(&config.hubert, &stopped))
+            .transpose()?;
         let index_sha256 = config
             .index
             .as_deref()
@@ -448,6 +453,7 @@ impl ServerCore {
                 has_f0: info.has_f0,
                 index_revision: if info.index_loaded { key.index } else { None },
                 model_sha256,
+                feature_extractor_sha256,
                 index_sha256,
                 input_pcm_sha256,
                 sample_rate,

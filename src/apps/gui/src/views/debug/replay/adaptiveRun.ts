@@ -28,6 +28,7 @@ export function profileKey(manifest: ReplayManifest) {
     manifest.seed,
     manifest.backend,
     manifest.model_sha256,
+    manifest.feature_extractor_sha256,
     manifest.index_sha256,
     manifest.index_revision,
     manifest.sample_rate,

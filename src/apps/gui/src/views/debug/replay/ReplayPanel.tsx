@@ -41,6 +41,7 @@ const FeatureView = lazy(() => import("./FeatureView"));
 const AdaptivePanel = lazy(() => import("./AdaptivePanel"));
 const LayerView = lazy(() => import("./LayerView"));
 const AcousticsPanel = lazy(() => import("../acoustics/AcousticsPanel"));
+const ReplayPairPanel = lazy(() => import("./ReplayPairPanel"));
 const HISTORY_KEY = "rvc-replay-experiments-v1";
 
 async function alignedReplayWave({ wav, manifest }: Take) {
@@ -75,9 +76,11 @@ function storedHistory(): ReplayManifest[] {
 export function ReplayAudio({
   file,
   takes,
+  synchronize = true,
 }: {
   file: File;
   takes: (Pick<Take, "id" | "wav" | "manifest"> & { volume?: number })[];
+  synchronize?: boolean;
 }) {
   const t = debugText(useStore((s) => s.lang));
   const audio = useRef<HTMLAudioElement>(null);
@@ -108,7 +111,8 @@ export function ReplayAudio({
     if (!player) return;
     player.volume = volume;
     if (source.current?.blob !== blob) {
-      const time = player.ended ? 0 : Math.max(0, player.currentTime - (source.current?.skip ?? 0));
+      const time =
+        synchronize && !player.ended ? Math.max(0, player.currentTime - (source.current?.skip ?? 0)) : 0;
       player.pause();
       if (source.current) URL.revokeObjectURL(source.current.url);
       const url = URL.createObjectURL(blob);
@@ -195,6 +199,8 @@ export default function ReplayPanel({
   const [error, setError] = useState("");
   const [percent, setPercent] = useState(0);
   const [takes, setTakes] = useState<Take[]>([]);
+  const [pairBaseline, setPairBaseline] = useState<{ take: Take; source: File } | null>(null);
+  const [pairCurrent, setPairCurrent] = useState<Take | null>(null);
   const [captureF0, setCaptureF0] = useState(false);
   const [comparison, setComparison] = useState<PitchPairRequest | null>(null);
   const [featureTake, setFeatureTake] = useState<Take | null>(null);
@@ -380,6 +386,23 @@ export default function ReplayPanel({
             : error === "invalid_argument"
               ? t.replayInvalid
               : t.replayFailed;
+  if (pairBaseline && pairCurrent && file) {
+    return (
+      <Suspense fallback={<p role="status">{t.loading}</p>}>
+        <ReplayPairPanel
+          baseline={pairBaseline.take}
+          current={pairCurrent}
+          file={file}
+          modelNames={Object.fromEntries(models.map(({ id, name }) => [id, name]))}
+          onBack={() => setPairCurrent(null)}
+          onPitch={(shift) => {
+            setValues((current) => ({ ...current, pitch_shift: String(shift) }));
+            setPairCurrent(null);
+          }}
+        />
+      </Suspense>
+    );
+  }
   if (adaptive && file) {
     return (
       <Suspense fallback={<p role="status">{t.loading}</p>}>
@@ -541,10 +564,19 @@ export default function ReplayPanel({
           selectFile(capture);
         }}
         onDelete={() => {
+          if (pairBaseline?.source === recorded) setPairBaseline(null);
           setRecorded(null);
           selectFile(null);
         }}
       />
+      {pairBaseline && (
+        <div className="row" data-testid="replay-pair-pinned">
+          <span>
+            {t.replayPairPinned} · {pairBaseline.source.name}
+          </span>
+          <button onClick={() => setPairBaseline(null)}>{t.replayPairClear}</button>
+        </div>
+      )}
       <div className="row">
         {allowFeatures ? (
           <label>
@@ -840,6 +872,28 @@ export default function ReplayPanel({
                       {t.featureView}
                     </button>
                   ) : null}
+                  {allowFeatures && (
+                    <>
+                      {pairBaseline?.take !== take && (
+                        <button
+                          disabled={active}
+                          data-testid="replay-pair-pin"
+                          onClick={() => setPairBaseline({ take, source: file })}
+                        >
+                          {t.replayPairPin}
+                        </button>
+                      )}
+                      {pairBaseline && pairBaseline.take !== take && (
+                        <button
+                          disabled={active}
+                          data-testid="replay-pair-open"
+                          onClick={() => setPairCurrent(take)}
+                        >
+                          {t.replayPairOpen}
+                        </button>
+                      )}
+                    </>
+                  )}
                   {allowFeatures ? (
                     <button onClick={() => saveHistory([...history, manifest].slice(-32))}>
                       {t.replaySaveHistory}
