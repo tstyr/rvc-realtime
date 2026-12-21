@@ -133,6 +133,12 @@ export const en = {
   monitor: "Monitor",
   monitorNone: "None (monitor off)",
   monitorGain: "Monitor gain (dB)",
+  noiseGate: "Noise gate",
+  noiseGateHelp:
+    "Silences the input while its level (RMS, after the input gain) stays below the threshold, so that background noise is not converted into an engine-like hum when you are not speaking. Raise the threshold until the indicator shows “closed” while you are silent.",
+  noiseGateThreshold: "Noise gate threshold (dB)",
+  noiseGateOpen: "open",
+  noiseGateClosed: "closed",
   monitorHelp:
     "Plays the converted voice on a second device as well (for example your headphones), independent of the main output.",
   monitorOn: "Monitor: {name}",

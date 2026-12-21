@@ -503,6 +503,9 @@ export function GainsCard() {
       (s.status?.route.input === "ws" && s.status.route.output === "ws" ? !!s.net.monitorId : false) ||
       !!s.status?.route.monitor_device,
   );
+  const gateOpen = useStore((s) =>
+    s.status?.state === "running" ? (s.status.noise_gate_open ?? null) : null,
+  );
   if (!g) return null;
   return (
     <details className="card" open>
@@ -534,6 +537,38 @@ export function GainsCard() {
             step={1}
             onChange={(v) => void actions.patch({ monitor_gain_db: v })}
           />
+        ) : null}
+        {g.noise_gate !== undefined && g.noise_gate_db !== undefined ? (
+          <>
+            <FieldRow label={t("noiseGate")} note={t("noiseGateHelp")}>
+              {(labelId) => (
+                <span className="row">
+                  <input
+                    type="checkbox"
+                    aria-labelledby={labelId}
+                    data-testid="noise-gate"
+                    checked={g.noise_gate}
+                    onChange={(e) => void actions.patch({ noise_gate: e.target.checked })}
+                  />
+                  {gateOpen !== null ? (
+                    <span className="pill" data-testid="noise-gate-state" data-active={gateOpen}>
+                      {gateOpen ? t("noiseGateOpen") : t("noiseGateClosed")}
+                    </span>
+                  ) : null}
+                </span>
+              )}
+            </FieldRow>
+            <Slider
+              label={t("noiseGateThreshold")}
+              disabled={!g.noise_gate}
+              value={g.noise_gate_db}
+              min={-100}
+              max={0}
+              step={1}
+              testId="noise-gate-db"
+              onChange={(v) => void actions.patch({ noise_gate_db: v })}
+            />
+          </>
         ) : null}
       </Rows>
     </details>

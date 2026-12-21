@@ -134,6 +134,12 @@ export const ja: Dict = {
   monitor: "モニタ",
   monitorNone: "なし (モニタしない)",
   monitorGain: "モニタゲイン (dB)",
+  noiseGate: "ノイズゲート",
+  noiseGateHelp:
+    "入力の音量 (入力ゲインの後の RMS) がしきい値より小さい間は入力を無音にして変換します。話していないときの雑音が、エンジンのような音に変換されるのを防ぎます。黙っているときに表示が「閉」になるまで、しきい値を上げてください。",
+  noiseGateThreshold: "ノイズゲートのしきい値 (dB)",
+  noiseGateOpen: "開",
+  noiseGateClosed: "閉",
   monitorHelp: "変換後の声を、主の出力とは別のデバイス (自分のヘッドホンなど) にも同時に流します。",
   monitorOn: "モニタ: {name}",
   monitorOff: "モニタ: なし",

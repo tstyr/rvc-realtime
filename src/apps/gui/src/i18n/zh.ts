@@ -134,6 +134,12 @@ export const zh: Dict = {
   monitor: "监听",
   monitorNone: "无 (关闭监听)",
   monitorGain: "监听增益 (dB)",
+  noiseGate: "噪声门",
+  noiseGateHelp:
+    "输入电平（输入增益之后的 RMS）低于阈值时，将输入静音后再转换，避免不说话时的背景噪声被转换成类似发动机的声音。请在不说话时调高阈值，直到指示显示“关”。",
+  noiseGateThreshold: "噪声门阈值 (dB)",
+  noiseGateOpen: "开",
+  noiseGateClosed: "关",
   monitorHelp: "在主输出之外,同时在第二个设备 (例如你的耳机) 上播放转换后的声音。",
   monitorOn: "监听:{name}",
   monitorOff: "监听:关闭",

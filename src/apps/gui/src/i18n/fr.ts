@@ -135,6 +135,12 @@ export const fr: Dict = {
   monitor: "Monitoring",
   monitorNone: "Aucun (monitoring désactivé)",
   monitorGain: "Gain de monitoring (dB)",
+  noiseGate: "Noise gate",
+  noiseGateHelp:
+    "Coupe l’entrée tant que son niveau (RMS après le gain d’entrée) reste sous le seuil, pour que le bruit de fond ne soit pas converti en un ronflement de moteur quand vous ne parlez pas. Montez le seuil jusqu’à ce que l’indicateur affiche « fermé » quand vous vous taisez.",
+  noiseGateThreshold: "Seuil du noise gate (dB)",
+  noiseGateOpen: "ouvert",
+  noiseGateClosed: "fermé",
   monitorHelp:
     "Diffuse aussi la voix convertie sur un second périphérique (par exemple votre casque), indépendamment de la sortie principale.",
   monitorOn: "Monitoring : {name}",

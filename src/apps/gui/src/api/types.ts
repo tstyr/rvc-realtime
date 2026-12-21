@@ -39,6 +39,10 @@ export interface GlobalSettings {
   output_gain_db: number;
   /** モニタ出力のゲイン (dB)。古いサーバには無い。 */
   monitor_gain_db?: number;
+  /** ノイズゲート (入力の RMS がしきい値未満の間は無音にして変換)。古いサーバには無い。 */
+  noise_gate?: boolean;
+  /** ノイズゲートのしきい値 (dBFS、RMS。-100〜0)。 */
+  noise_gate_db?: number;
   max_backlog_sec: number;
   passthrough: boolean;
   prevent_sleep: boolean;
@@ -195,6 +199,8 @@ export interface Status {
   perf: PerfStatus;
   input_level_db: number;
   output_level_db: number;
+  /** ノイズゲートが入力を通しているか。無効・停止中・古いサーバでは null / 無し。 */
+  noise_gate_open?: boolean | null;
   ws: WsClientStatus | null;
   last_error: string | null;
   process_priority: string;
