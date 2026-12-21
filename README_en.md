@@ -165,6 +165,10 @@ On a network you do not trust, add a passphrase with `--token`.
 It holds the models, settings, shared models, GPU caches and logs. Use `--data-dir` to change the location.
 "More options" → "Data management" shows the usage and can reset the data.
 
+## Debug Studio
+
+Open **Debug Studio** under **More options** to sample inference times and audio queues while conversion is running. See the [capture guide](docs/debug-studio.md) for limits and measurement definitions.
+
 ## API
 
 Everything the screen does is available through the REST API, and audio can be sent and received over WebSocket.

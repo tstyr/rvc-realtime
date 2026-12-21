@@ -2,9 +2,9 @@
 
 | Phase | 内容 | 状態 |
 | --- | --- | --- |
-| 0 | 既存の互換性・診断・音声経路修正を統合 | 回帰検証中 |
-| 1 | デバッグメニュー、能力の取得、採取と解除 | 未着手 |
-| 2 | 推論速度、音声バッファ、F0 比較 | 未着手 |
+| 0 | 既存の互換性・診断・音声経路修正を統合 | [PR #10](https://github.com/tstyr/rvc-realtime/pull/10) の CPU CI・Windows ZIP とローカル GUI 検査が成功 |
+| 1 | デバッグメニュー、能力の取得、採取と解除 | 実装中。Phase 0 をベースに開発 |
+| 2 | 推論速度、音声バッファ、F0 比較 | 処理時間・キューの初期スナップショットを実装。時系列と F0 は未対応 |
 | 3 | スペクトログラム、フォルマント追跡、リプレイ | 未着手 |
 | 4 | INDEX Explorer | 未着手 |
 | 5 | HuBERT 特徴量、モデル間比較、実験管理 | 未着手 |
@@ -25,4 +25,4 @@
 | #5 | 停止・再構築中の WebSocket 入力の破棄 | `293f6b9` |
 | #6 | 384 kHz のブラウザ音声と Windows 共有出力 | `68bc5d2` |
 
-過去の測定は [RX 7600 の短時間試験](../benchmarks/rx7600-smoke.md) にコミットと条件を区別して記録しています。統合版の測定は [計測手順](performance.md) に従います。
+過去の測定は [RX 7600 の短時間試験](../benchmarks/rx7600-smoke.md) にコミットと条件を区別して記録しています。統合版の測定は [計測手順](performance.md) に従います。[CPU CI](https://github.com/tstyr/rvc-realtime/actions/runs/50815892669) では合成チェックポイントとリサンプラを検証し、[Windows build](https://github.com/tstyr/rvc-realtime/actions/runs/50815892514) では ZIP を生成しました。

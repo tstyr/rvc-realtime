@@ -1,0 +1,64 @@
+import type { EngineStatus, InputKind, OutputKind, Settings } from "./types";
+
+export type DebugChannel = "performance" | "buffers";
+
+export interface DebugCapabilities {
+  schema_version: number;
+  channels: DebugChannel[];
+  sample_interval_ms: number;
+  session_limit_ms: number;
+}
+
+export interface DebugContext {
+  engine: EngineStatus;
+  settings: Settings;
+  index_revision: number | null;
+  stream_generation: number;
+  input: InputKind;
+  output: OutputKind;
+}
+
+export interface DebugTimings {
+  window_blocks: number;
+  last_ms: number;
+  p50_ms: number;
+  p95_ms: number;
+  p99_ms: number;
+  max_ms: number;
+  index_ms: number | null;
+  resample_ms: number;
+  deadline_misses: number;
+}
+
+export interface DebugQueues {
+  device_input_ms: number | null;
+  stream_input_ms: number | null;
+  device_output_ms: number | null;
+  input_dropped_ms: number | null;
+  stream_dropped_ms: number | null;
+  device_input_overruns: number | null;
+  device_output_underruns: number | null;
+  monitor_underruns: number | null;
+  monitor_overruns: number | null;
+}
+
+export interface DebugSample {
+  type: "sample";
+  session_id: number;
+  elapsed_ms: number;
+  unsampled_blocks: number;
+  snapshot: { block_id: number } & (
+    { channel: "performance"; timings: DebugTimings | null } | { channel: "buffers"; queues: DebugQueues }
+  );
+}
+
+export type DebugMessage =
+  | {
+      type: "started";
+      schema_version: number;
+      session_id: number;
+      channel: DebugChannel;
+      context: DebugContext;
+    }
+  | DebugSample
+  | { type: "stopped"; session_id: number; reason: "session_limit" | "stream_changed" };

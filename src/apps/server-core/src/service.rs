@@ -7,6 +7,7 @@
 //! この層は、入力レートのまま 1 チャンク分ずつエンジンに渡し、返ってきた出力レートの音声をそのまま出力先へ渡す。
 use crate::{
     cache,
+    debug::{DebugChannel, DebugContext, DebugMetrics, DebugQueues, DebugSnapshot, DebugTimings},
     device::{self, AudioShared, Capture, Render},
     error::{ServerCoreError, ServerCoreResult},
     logging::Burst,
@@ -211,6 +212,8 @@ pub struct Status {
     pub state: State,
     /// 変わるたびに増える (状態通知の差分検出用)。
     pub revision: u64,
+    /// 音声経路を開き直し、処理ブロックの集計を初期化するたびに増える。
+    pub stream_generation: u64,
     pub model: Option<String>,
     pub engine: Option<EngineStatus>,
     pub route: Route,
@@ -883,6 +886,7 @@ impl ServerCore {
         let status = Status {
             state: State::Stopped,
             revision: 0,
+            stream_generation: 0,
             model: model.clone(),
             engine: None,
             route: route.clone(),
@@ -1817,6 +1821,105 @@ impl ServerCore {
         s.gpu_runtime = self.shared.gpu_runtime_status();
         s.models_rev = self.shared.store.rev() + self.shared.order_rev.load(Ordering::Relaxed);
         s
+    }
+
+    /// Only inspect an applied, running configuration. Device names and file paths stay out of captures.
+    pub fn debug_context(&self) -> Option<DebugContext> {
+        let desired = self.shared.desired.lock().unwrap();
+        if !desired.running || *self.shared.applied.lock().unwrap() != desired.generation {
+            return None;
+        }
+        let status = self.shared.status.lock().unwrap();
+        if status.state != State::Running || status.model != desired.model {
+            return None;
+        }
+        let context = DebugContext {
+            engine: status.engine.clone()?,
+            settings: SettingsView {
+                model_id: desired.model.clone(),
+                model: Some(desired.model_settings.clone()),
+                global: desired.global.clone(),
+            },
+            index_revision: desired.index_rev,
+            stream_generation: status.stream_generation,
+            input: status.route.input,
+            output: status.route.output,
+            generation: desired.generation,
+            audio_session: None,
+        };
+        drop(status);
+        drop(desired);
+        Some(DebugContext {
+            audio_session: self.debug_port(&context).map(|port| port.session),
+            ..context
+        })
+    }
+
+    fn debug_port(&self, context: &DebugContext) -> Option<crate::PortStatus> {
+        if context.input == InputKind::Ws || context.output == OutputKind::Ws {
+            self.shared.port.status()
+        } else {
+            None
+        }
+    }
+
+    /// Capture one channel for the same configuration and stream. None ends the capture.
+    pub fn debug_snapshot(
+        &self,
+        context: &DebugContext,
+        channel: DebugChannel,
+    ) -> Option<DebugSnapshot> {
+        if self.shared.desired.lock().unwrap().generation != context.generation {
+            return None;
+        }
+        let port = self.debug_port(context);
+        if port.as_ref().map(|port| port.session) != context.audio_session {
+            return None;
+        }
+        let status = self.shared.status.lock().unwrap();
+        if status.state != State::Running || status.stream_generation != context.stream_generation {
+            return None;
+        }
+        let perf = &status.perf;
+        let has_block = perf.blocks != 0;
+        let device_input = has_block && context.input == InputKind::Mic;
+        let device_output = has_block && context.output == OutputKind::Speaker;
+        let monitor = has_block && status.monitor_device.is_some();
+        let metrics = match channel {
+            DebugChannel::Performance => DebugMetrics::Performance {
+                timings: has_block.then(|| DebugTimings {
+                    window_blocks: perf.proc_window_blocks,
+                    last_ms: perf.proc_ms_last,
+                    p50_ms: perf.proc_ms_p50,
+                    p95_ms: perf.proc_ms_p95,
+                    p99_ms: perf.proc_ms_p99,
+                    max_ms: perf.proc_ms_max,
+                    index_ms: (perf.index_ms_last > 0.0).then_some(perf.index_ms_last),
+                    resample_ms: perf.resample_ms_last,
+                    deadline_misses: perf.deadline_misses,
+                }),
+            },
+            DebugChannel::Buffers => {
+                let input = port.as_ref().filter(|_| context.input == InputKind::Ws);
+                DebugMetrics::Buffers {
+                    queues: DebugQueues {
+                        device_input_ms: device_input.then_some(perf.input_queue_ms),
+                        stream_input_ms: input.map(|port| port.queued_ms),
+                        device_output_ms: device_output.then_some(perf.output_queue_ms),
+                        input_dropped_ms: device_input.then_some(perf.input_dropped_ms),
+                        stream_dropped_ms: input.map(|port| port.dropped_ms),
+                        device_input_overruns: device_input.then_some(perf.device_in_overruns),
+                        device_output_underruns: device_output.then_some(perf.device_out_underruns),
+                        monitor_underruns: monitor.then_some(perf.monitor_underruns),
+                        monitor_overruns: monitor.then_some(perf.monitor_overruns),
+                    },
+                }
+            }
+        };
+        Some(DebugSnapshot {
+            block_id: perf.blocks,
+            metrics,
+        })
     }
 
     fn wait_applied(&self, generation: u64, timeout: Duration) -> bool {
@@ -2968,6 +3071,7 @@ impl Worker {
                         s.input_device = in_dev;
                         s.output_device = out_dev;
                         s.perf = PerfStatus::default();
+                        s.stream_generation = s.stream_generation.wrapping_add(1);
                     });
                 }
                 Err(e) => {

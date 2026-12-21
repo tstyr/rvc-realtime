@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { languages, type Lang } from "./i18n";
 import { connect, setLang, setTheme, useStore, useT } from "./store";
 import { Toasts } from "./components/Toasts";
@@ -11,8 +11,11 @@ import { PortraitCard, PerformanceCard } from "./views/StatusCards";
 import { MainControls, RouteCard, GainsCard, TuningCard } from "./views/Controls";
 import { AdvancedDialog, AudioDialog, ServerInfoDialog } from "./views/SettingsDialogs";
 import { DataDialog, LogsDialog } from "./views/DataDialogs";
+import { debugText } from "./views/debug/strings";
 
-export type DialogName = "audio" | "advanced" | "server" | "data" | "logs" | "licenses" | null;
+const DebugStudio = lazy(() => import("./views/debug/DebugStudio"));
+
+export type DialogName = "audio" | "advanced" | "server" | "data" | "logs" | "licenses" | "debug" | null;
 
 function Header() {
   const t = useT();
@@ -77,6 +80,7 @@ function Header() {
 
 export function App() {
   const t = useT();
+  const debug = debugText(useStore((s) => s.lang));
   const ready = useStore((s) => s.ready);
   const connected = useStore((s) => s.connected);
   const loaded = useStore((s) => s.info !== null && s.settings !== null);
@@ -128,6 +132,9 @@ export function App() {
                 <button onClick={() => setDialog("licenses")} data-testid="open-licenses">
                   {t("licenses")}
                 </button>
+                <button onClick={() => setDialog("debug")} data-testid="open-debug">
+                  {debug.title}
+                </button>
               </div>
             </section>
           </>
@@ -140,6 +147,11 @@ export function App() {
       {dialog === "server" ? <ServerInfoDialog onClose={() => setDialog(null)} /> : null}
       {dialog === "data" ? <DataDialog onClose={() => setDialog(null)} /> : null}
       {dialog === "logs" ? <LogsDialog onClose={() => setDialog(null)} /> : null}
+      {dialog === "debug" ? (
+        <Suspense fallback={null}>
+          <DebugStudio onClose={() => setDialog(null)} />
+        </Suspense>
+      ) : null}
       <Toasts />
     </>
   );

@@ -30,6 +30,7 @@ use std::{
     time::Duration,
 };
 
+mod debug;
 pub mod tls;
 
 #[derive(Clone, Debug)]
@@ -78,6 +79,7 @@ struct App {
     /// 音声用 WebSocket は同時に 1 つ。
     audio_busy: Arc<AtomicBool>,
     event_clients: Arc<AtomicUsize>,
+    debug: Arc<debug::Sessions>,
 }
 
 // ------------------------------------------------------------------------------------------------- エラー
@@ -1636,9 +1638,11 @@ pub fn router(server_core: Arc<ServerCore>, cfg: ServerConfig, addr: SocketAddr)
         addr,
         audio_busy: Arc::new(AtomicBool::new(false)),
         event_clients: Arc::new(AtomicUsize::new(0)),
+        debug: Arc::new(debug::Sessions::new()),
     };
     let api = Router::new()
         .route("/info", get(info))
+        .route("/debug/capabilities", get(debug::capabilities))
         .route("/models", get(models_list).post(models_import_path))
         // アップロード 3 種は本文を自分で数えながら受ける (上限は ServerConfig。超過は 413 を統一形式で返す)
         .route("/models/upload", post(models_upload))
@@ -1683,6 +1687,7 @@ pub fn router(server_core: Arc<ServerCore>, cfg: ServerConfig, addr: SocketAddr)
         .nest("/api/v1", api)
         .route("/ws/audio", get(ws_audio))
         .route("/ws/events", get(ws_events))
+        .route("/ws/debug", get(debug::capture))
         .fallback(fallback)
         // 既定の本文上限 (アップロード以外): 1 MiB
         .layer(DefaultBodyLimit::max(1 << 20))

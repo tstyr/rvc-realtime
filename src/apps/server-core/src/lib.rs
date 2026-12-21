@@ -14,6 +14,7 @@ pub mod logging;
 #[cfg(target_os = "linux")]
 pub mod audio_map;
 pub mod cache;
+pub mod debug;
 pub mod device;
 pub mod error;
 pub mod fetch;
