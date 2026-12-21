@@ -5,7 +5,7 @@
 | 0 | 既存の互換性・診断・音声経路修正を統合 | [PR #10](https://github.com/tstyr/rvc-realtime/pull/10) の CPU CI・Windows ZIP とローカル GUI 検査が成功 |
 | 1 | デバッグメニュー、能力の取得、採取と解除 | [PR #11](https://github.com/tstyr/rvc-realtime/pull/11) の [CPU CI](https://github.com/tstyr/rvc-realtime/actions/runs/50817178552)・[Windows build](https://github.com/tstyr/rvc-realtime/actions/runs/50817178345) が成功 |
 | 2 | 推論速度、音声バッファ、F0 比較 | [PR #12](https://github.com/tstyr/rvc-realtime/pull/12) で処理時間・キューの時系列と段別時間を実装。[PR #14](https://github.com/tstyr/rvc-realtime/pull/14) で CPU / DirectML の実推論 F0 採取とエクスポートを追加。[PR #15](https://github.com/tstyr/rvc-realtime/pull/15) で同一変換の WAV と保存済み F0 の照合を実装。ライブ波形の同時採取とビブラート比較は未対応 |
-| 3 | スペクトログラム、フォルマント追跡、リプレイ | [PR #13](https://github.com/tstyr/rvc-realtime/pull/13) でローカル WAV の解析と A/B 再生を実装。CPU / DirectML のオフライン再変換を追加。ライブ録音と実験履歴の管理は未対応 |
+| 3 | スペクトログラム、フォルマント追跡、リプレイ | [PR #13](https://github.com/tstyr/rvc-realtime/pull/13) でローカル WAV の解析と A/B 再生を実装。[PR #16](https://github.com/tstyr/rvc-realtime/pull/16) で CPU / DirectML のオフライン再変換を追加。ライブ録音と実験履歴の管理は未対応 |
 | 4 | INDEX Explorer | 未着手 |
 | 5 | HuBERT 特徴量、モデル間比較、実験管理 | 未着手 |
 | 6 | 手動フォルマント前処理 | 未着手 |
@@ -58,3 +58,5 @@ CPU と DirectML で、補間前の RMVPE 推定と合成に実際に渡した�
 ## オフライン再変換
 
 選択中のモデルを CPU または DirectML の専用ストリームに読み込み、有限長の WAV を終端まで変換します。バックエンド、ピッチ、INDEX 混合率、無声部の保護を試行ごとに指定できます。試聴、出力 WAV、再現用の JSON を追加しました。ライブ録音、再変換中の F0 トレースの出力、実験履歴の永続化は次の作業です。
+
+モデルを指定しない状態で [CPU CI](https://github.com/tstyr/rvc-realtime/actions/runs/50835536887) のエンジンと Rust のテストが成功しました。Windows 向けのローカルテストでは server-core 40 件と HTTP / WebSocket ハーネス 8 件が成功しました。[PR #16 の検証欄](https://github.com/tstyr/rvc-realtime/pull/16) に Windows ZIP と合成音声による実機試験を記録します。
