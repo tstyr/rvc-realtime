@@ -25,6 +25,7 @@ struct DmlSingle : SingleBackend {
   // the synth graph, instead of a copy on the GPU (split form only; two submissions and two waits per call, command
   // lists recorded per call).  `a` is null for the split form of a model without F0.
   const bool index_rt;
+  const float* retained_index_phone() const { return index_rt && !phone_.empty() ? phone_.data() : nullptr; }
   DmlSingle(Device& d, Runner* a, Runner* h, Runner* c, P& pl, bool sp, bool index_roundtrip = false)
       : dv(d), ra(a), rh(h), rc(c), p(pl), spin(sp), index_rt(index_roundtrip) {
     if (index_rt && !p.split) throw std::runtime_error("dml: the index needs the split form");

@@ -1,5 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import type { ReplayF0Trace, ReplayManifest, ReplayMessage, ReplayOptions } from "../../../api/debug";
+import type {
+  ReplayF0Trace,
+  ReplayFeatureFrame,
+  ReplayManifest,
+  ReplayMessage,
+  ReplayOptions,
+} from "../../../api/debug";
 import { client, useStore } from "../../../store";
 import type { PitchPairRequest } from "../acoustics/pitchPair";
 import { saveBlob } from "../export";
@@ -11,6 +17,8 @@ interface Take {
   manifest: ReplayManifest;
   trace: ReplayF0Trace | null;
   f0Requested: boolean;
+  features: ReplayFeatureFrame[];
+  featuresRequested: boolean;
 }
 
 interface Job {
@@ -21,6 +29,28 @@ interface Job {
 
 type Phase = "idle" | "reading" | "building" | "converting";
 const AlignedPitchPanel = lazy(() => import("../acoustics/AlignedPitchPanel"));
+const FeatureView = lazy(() => import("./FeatureView"));
+const HISTORY_KEY = "rvc-replay-experiments-v1";
+
+function storedHistory(): ReplayManifest[] {
+  try {
+    const text = localStorage.getItem(HISTORY_KEY) ?? "[]";
+    if (text.length > 500_000) return [];
+    const rows = JSON.parse(text) as unknown;
+    if (!Array.isArray(rows)) return [];
+    return rows
+      .filter(
+        (item) =>
+          item?.schema_version === 1 &&
+          typeof item?.description === "string" &&
+          typeof item?.elapsed_ms === "number" &&
+          typeof item?.settings?.model_id === "string",
+      )
+      .slice(-32) as ReplayManifest[];
+  } catch {
+    return [];
+  }
+}
 
 function ReplayAudio({ file, takes }: { file: File; takes: Take[] }) {
   const t = debugText(useStore((s) => s.lang));
@@ -84,11 +114,20 @@ const overrides = [
   { key: "protect", label: "replayProtect", min: 0, max: 0.5, step: 0.01 },
 ] as const;
 
-export default function ReplayPanel({ onBack, allowF0 }: { onBack: () => void; allowF0: boolean }) {
+export default function ReplayPanel({
+  onBack,
+  allowF0,
+  allowFeatures,
+}: {
+  onBack: () => void;
+  allowF0: boolean;
+  allowFeatures: boolean;
+}) {
   const t = debugText(useStore((s) => s.lang));
   const connected = useStore((s) => s.connected);
   const busy = useStore((s) => s.status?.state === "running" || s.status?.state === "loading");
   const settings = useStore((s) => s.settings);
+  const models = useStore((s) => s.models);
   const [file, setFile] = useState<File | null>(null);
   const [backend, setBackend] = useState("");
   const [values, setValues] = useState({ pitch_shift: "", index_ratio: "", protect: "" });
@@ -98,6 +137,12 @@ export default function ReplayPanel({ onBack, allowF0 }: { onBack: () => void; a
   const [takes, setTakes] = useState<Take[]>([]);
   const [captureF0, setCaptureF0] = useState(false);
   const [comparison, setComparison] = useState<PitchPairRequest | null>(null);
+  const [featureTake, setFeatureTake] = useState<Take | null>(null);
+  const [captureFeatures, setCaptureFeatures] = useState(false);
+  const [modelId, setModelId] = useState("");
+  const [history, setHistory] = useState(storedHistory);
+  const [showHistory, setShowHistory] = useState(false);
+  const modelSettings = modelId ? models.find((model) => model.id === modelId)?.settings : settings?.model;
   const job = useRef<Job | null>(null);
   const nextId = useRef(1);
   const clear = useCallback(() => {
@@ -121,6 +166,8 @@ export default function ReplayPanel({ onBack, allowF0 }: { onBack: () => void; a
     if (!file || busy || !connected || job.current) return;
     const options: ReplayOptions = {};
     if (allowF0 && captureF0) options.capture_f0 = true;
+    if (allowFeatures && captureFeatures) options.capture_features = true;
+    if (allowFeatures && modelId) options.model_id = modelId;
     if (backend === "cpu" || backend === "directml") options.backend = backend;
     for (const { key, min, max } of overrides) {
       if (values[key] === "") continue;
@@ -165,6 +212,7 @@ export default function ReplayPanel({ onBack, allowF0 }: { onBack: () => void; a
         setPhase("building");
         let manifest: ReplayManifest | undefined;
         let trace: ReplayF0Trace | null = null;
+        let features: ReplayFeatureFrame[] = [];
         socket.onopen = () => {
           if (job.current !== current) return;
           socket.send(JSON.stringify({ sample_rate: data.rate, options }));
@@ -183,6 +231,8 @@ export default function ReplayPanel({ onBack, allowF0 }: { onBack: () => void; a
               manifest,
               trace,
               f0Requested: options.capture_f0 === true,
+              features,
+              featuresRequested: options.capture_features === true,
             };
             stop();
             setTakes((previous) => [...previous.slice(-1), take]);
@@ -194,6 +244,7 @@ export default function ReplayPanel({ onBack, allowF0 }: { onBack: () => void; a
             else if (message.type === "result" && message.manifest.schema_version === 1) {
               manifest = message.manifest;
               trace = message.f0_trace ?? null;
+              features = message.features ?? [];
             } else if (message.type === "progress" && message.progress.engine_ready) {
               setPhase("converting");
               setPercent(
@@ -233,23 +284,51 @@ export default function ReplayPanel({ onBack, allowF0 }: { onBack: () => void; a
       </Suspense>
     );
   }
+  if (featureTake) {
+    const reference = takes.find(
+      (take) =>
+        take.id !== featureTake.id &&
+        take.manifest.input_pcm_sha256 === featureTake.manifest.input_pcm_sha256,
+    );
+    return (
+      <Suspense fallback={<p role="status">{t.loading}</p>}>
+        <FeatureView
+          frames={featureTake.features}
+          reference={reference?.features}
+          onBack={() => setFeatureTake(null)}
+        />
+      </Suspense>
+    );
+  }
+
+  const saveHistory = (rows: ReplayManifest[]) => {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(rows));
+      setHistory(rows);
+    } catch {
+      setError("storage");
+    }
+  };
 
   return (
     <section className="stack">
       <div className="row">
         <button onClick={onBack}>{t.back}</button>
         <button
-          disabled={!file || !settings?.model_id || !connected || busy || active}
+          disabled={!file || !(modelId || settings?.model_id) || !connected || busy || active}
           onClick={start}
           data-testid="replay-start"
         >
           {t.replayRun}
         </button>
         {active ? <button onClick={stop}>{t.replayCancel}</button> : null}
+        {allowFeatures ? (
+          <button onClick={() => setShowHistory(!showHistory)}>{t.replayHistory}</button>
+        ) : null}
       </div>
       <p className="muted">{t.replayLimits}</p>
       {busy ? <p className="notice">{t.replayStopLive}</p> : null}
-      {!settings?.model_id ? <p className="muted">{t.replaySelectModel}</p> : null}
+      {!(modelId || settings?.model_id) ? <p className="muted">{t.replaySelectModel}</p> : null}
       <label className="debug-file">
         <span>{t.raw}</span>
         <input
@@ -266,6 +345,19 @@ export default function ReplayPanel({ onBack, allowF0 }: { onBack: () => void; a
         />
       </label>
       <div className="row">
+        {allowFeatures ? (
+          <label>
+            {t.replayModel}{" "}
+            <select value={modelId} onChange={(e) => setModelId(e.target.value)} disabled={active}>
+              <option value="">{t.currentModel}</option>
+              {models.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <label>
           {t.replayBackend}{" "}
           <select
@@ -291,7 +383,7 @@ export default function ReplayPanel({ onBack, allowF0 }: { onBack: () => void; a
               step={step}
               value={values[key]}
               disabled={active}
-              placeholder={String(settings?.model?.[key] ?? t.none)}
+              placeholder={String(modelSettings?.[key] ?? t.none)}
               data-testid={`replay-${key}`}
               onChange={(e) => setValues({ ...values, [key]: e.target.value })}
             />
@@ -310,6 +402,18 @@ export default function ReplayPanel({ onBack, allowF0 }: { onBack: () => void; a
           {t.replayCaptureF0}
         </label>
       ) : null}
+      {allowFeatures ? (
+        <label>
+          <input
+            type="checkbox"
+            checked={captureFeatures}
+            onChange={(e) => setCaptureFeatures(e.target.checked)}
+            disabled={active}
+            data-testid="replay-capture-features"
+          />{" "}
+          {t.featureCapture}
+        </label>
+      ) : null}
       {active ? (
         <div className="row" role="status">
           <span>
@@ -324,90 +428,158 @@ export default function ReplayPanel({ onBack, allowF0 }: { onBack: () => void; a
       ) : null}
       {error ? (
         <p className="notice error" role="alert">
-          {errorText}
+          {error === "storage" ? t.replayStorageError : errorText}
         </p>
       ) : null}
       {file && takes.length ? (
         <>
           <ReplayAudio file={file} takes={takes} />
           <p className="muted">{t.replayPlayback}</p>
-          {takes.map(({ id, wav, manifest, trace, f0Requested }) => (
-            <section key={id} className="stack" data-testid="replay-take">
-              <h3>
-                {t.replayTake} {id}
-              </h3>
-              <p>
-                {manifest.description} · {manifest.sample_rate} Hz ·{" "}
-                {(manifest.output_frames / manifest.sample_rate).toFixed(2)} s
-              </p>
-              <div className="row muted" data-testid="replay-take-settings">
-                <span>
-                  {t.replayPitch}{" "}
-                  {manifest.has_f0 ? (manifest.settings.model?.pitch_shift ?? t.none) : t.none}
-                </span>
-                <span>
-                  {t.replayIndexRatio}{" "}
-                  {manifest.index_revision !== null
-                    ? (manifest.settings.model?.index_ratio ?? t.none)
-                    : t.none}
-                </span>
-                <span>
-                  {t.replayProtect}{" "}
-                  {manifest.has_f0 && manifest.index_revision !== null
-                    ? (manifest.settings.model?.protect ?? t.none)
-                    : t.none}
-                </span>
-              </div>
-              <p className="muted">
-                {t.buildTime} {manifest.build_ms.toFixed(1)} ms · {t.replayTotalProcessing}{" "}
-                {manifest.process_ms.toFixed(1)} ms
-              </p>
+          {takes.map((take) => {
+            const { id, wav, manifest, trace, f0Requested, features, featuresRequested } = take;
+            return (
+              <section key={id} className="stack" data-testid="replay-take">
+                <h3>
+                  {t.replayTake} {id}
+                </h3>
+                <p>
+                  {models.find((model) => model.id === manifest.settings.model_id)?.name ??
+                    manifest.settings.model_id}{" "}
+                  · {manifest.description} · {manifest.sample_rate} Hz ·{" "}
+                  {(manifest.output_frames / manifest.sample_rate).toFixed(2)} s
+                </p>
+                <div className="row muted" data-testid="replay-take-settings">
+                  <span>
+                    {t.replayPitch}{" "}
+                    {manifest.has_f0 ? (manifest.settings.model?.pitch_shift ?? t.none) : t.none}
+                  </span>
+                  <span>
+                    {t.replayIndexRatio}{" "}
+                    {manifest.index_revision !== null
+                      ? (manifest.settings.model?.index_ratio ?? t.none)
+                      : t.none}
+                  </span>
+                  <span>
+                    {t.replayProtect}{" "}
+                    {manifest.has_f0 && manifest.index_revision !== null
+                      ? (manifest.settings.model?.protect ?? t.none)
+                      : t.none}
+                  </span>
+                </div>
+                <p className="muted">
+                  {t.buildTime} {manifest.build_ms.toFixed(1)} ms · {t.replayTotalProcessing}{" "}
+                  {manifest.process_ms.toFixed(1)} ms
+                </p>
+                <div className="row">
+                  <button onClick={() => saveBlob(wav, `rvc-replay-${id}.wav`)}>{t.replaySaveWav}</button>
+                  <button
+                    onClick={() =>
+                      saveBlob(
+                        new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" }),
+                        `rvc-replay-${id}.json`,
+                      )
+                    }
+                  >
+                    {t.saveJson}
+                  </button>
+                  {trace ? (
+                    <>
+                      <button
+                        onClick={() =>
+                          saveBlob(
+                            new Blob([JSON.stringify(trace)], { type: "application/json" }),
+                            `rvc-replay-${id}-f0.json`,
+                          )
+                        }
+                      >
+                        {t.replaySaveF0}
+                      </button>
+                      <button
+                        disabled={active}
+                        data-testid="replay-compare-f0"
+                        onClick={() =>
+                          setComparison({
+                            input: file,
+                            output: new File([wav], `rvc-replay-${id}.wav`, { type: "audio/wav" }),
+                            trace: new File([JSON.stringify(trace)], `rvc-replay-${id}-f0.json`, {
+                              type: "application/json",
+                            }),
+                          })
+                        }
+                      >
+                        {t.alignedPitch}
+                      </button>
+                    </>
+                  ) : null}
+                  {features.length ? (
+                    <button
+                      disabled={active}
+                      data-testid="replay-view-features"
+                      onClick={() => setFeatureTake(take)}
+                    >
+                      {t.featureView}
+                    </button>
+                  ) : null}
+                  {allowFeatures ? (
+                    <button onClick={() => saveHistory([...history, manifest].slice(-32))}>
+                      {t.replaySaveHistory}
+                    </button>
+                  ) : null}
+                </div>
+                {f0Requested && !trace ? <p className="muted">{t.replayF0Unavailable}</p> : null}
+                {featuresRequested && !features.length ? (
+                  <p className="muted">{t.featureUnavailable}</p>
+                ) : null}
+              </section>
+            );
+          })}
+        </>
+      ) : null}
+      {showHistory ? (
+        <section className="stack">
+          <h3>{t.replayHistory}</h3>
+          {!history.length ? (
+            <p>{t.none}</p>
+          ) : (
+            <>
               <div className="row">
-                <button onClick={() => saveBlob(wav, `rvc-replay-${id}.wav`)}>{t.replaySaveWav}</button>
                 <button
                   onClick={() =>
                     saveBlob(
-                      new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" }),
-                      `rvc-replay-${id}.json`,
+                      new Blob([JSON.stringify(history, null, 2)], { type: "application/json" }),
+                      "rvc-experiments.json",
                     )
                   }
                 >
                   {t.saveJson}
                 </button>
-                {trace ? (
-                  <>
-                    <button
-                      onClick={() =>
-                        saveBlob(
-                          new Blob([JSON.stringify(trace)], { type: "application/json" }),
-                          `rvc-replay-${id}-f0.json`,
-                        )
-                      }
-                    >
-                      {t.replaySaveF0}
-                    </button>
-                    <button
-                      disabled={active}
-                      data-testid="replay-compare-f0"
-                      onClick={() =>
-                        setComparison({
-                          input: file,
-                          output: new File([wav], `rvc-replay-${id}.wav`, { type: "audio/wav" }),
-                          trace: new File([JSON.stringify(trace)], `rvc-replay-${id}-f0.json`, {
-                            type: "application/json",
-                          }),
-                        })
-                      }
-                    >
-                      {t.alignedPitch}
-                    </button>
-                  </>
-                ) : null}
+                <button onClick={() => saveHistory([])}>{t.clear}</button>
               </div>
-              {f0Requested && !trace ? <p className="muted">{t.replayF0Unavailable}</p> : null}
-            </section>
-          ))}
-        </>
+              <table>
+                <thead>
+                  <tr>
+                    <th>{t.replayModel}</th>
+                    <th>{t.backend}</th>
+                    <th>{t.replayPitch}</th>
+                    <th>{t.replayIndexRatio}</th>
+                    <th>{t.elapsed}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.map((row, i) => (
+                    <tr key={i}>
+                      <td>{row.settings.model_id}</td>
+                      <td>{row.backend}</td>
+                      <td>{row.settings.model?.pitch_shift}</td>
+                      <td>{row.settings.model?.index_ratio}</td>
+                      <td>{row.elapsed_ms.toFixed(1)} ms</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
+        </section>
       ) : null}
     </section>
   );

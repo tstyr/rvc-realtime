@@ -10,14 +10,27 @@ export interface DebugCapabilities {
   replay?: boolean;
   replay_f0?: boolean;
   index_explorer?: boolean;
+  replay_features?: boolean;
 }
 
 export interface ReplayOptions {
+  model_id?: string;
   backend?: "cpu" | "directml";
   pitch_shift?: number;
   index_ratio?: number;
   protect?: number;
   capture_f0?: boolean;
+  capture_features?: boolean;
+}
+
+export interface ReplayFeatureFrame {
+  sample: number;
+  source_sample: number;
+  input: number[];
+  mixed: number[] | null;
+  protected: number[] | null;
+  hits: [id: number, squaredL2: number, weight: number][];
+  index_ms: number | null;
 }
 
 export interface ReplayF0Trace {
@@ -41,6 +54,8 @@ export interface ReplayManifest {
   settings: Settings;
   has_f0: boolean;
   index_revision: number | null;
+  input_pcm_sha256: string;
+  model_sha256: string;
   sample_rate: number;
   input_frames: number;
   output_frames: number;
@@ -53,7 +68,12 @@ export interface ReplayManifest {
 
 export type ReplayMessage =
   | { type: "progress"; progress: { input_frames: number; processed_frames: number; engine_ready: boolean } }
-  | { type: "result"; manifest: ReplayManifest; f0_trace?: ReplayF0Trace | null }
+  | {
+      type: "result";
+      manifest: ReplayManifest;
+      f0_trace?: ReplayF0Trace | null;
+      features?: ReplayFeatureFrame[];
+    }
   | { type: "error"; code: string };
 
 export interface DebugContext {

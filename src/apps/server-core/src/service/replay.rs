@@ -15,6 +15,8 @@ use std::{
 mod trace;
 pub use trace::ReplayF0Trace;
 use trace::TraceBuilder;
+mod features;
+use features::{FeatureTrace, ReplayFeatureFrame};
 
 pub const MAX_REPLAY_SECONDS: usize = 30;
 const SEED: u64 = 42;
@@ -22,11 +24,13 @@ const SEED: u64 = 42;
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ReplayOptions {
+    pub model_id: Option<String>,
     pub backend: Option<String>,
     pub pitch_shift: Option<f64>,
     pub index_ratio: Option<f64>,
     pub protect: Option<f64>,
     pub capture_f0: bool,
+    pub capture_features: bool,
 }
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -65,6 +69,7 @@ pub struct ReplayResult {
     pub manifest: ReplayManifest,
     pub output: Vec<f32>,
     pub f0_trace: Option<ReplayF0Trace>,
+    pub features: Vec<ReplayFeatureFrame>,
 }
 
 fn conflict(message: &str) -> ServerCoreError {
@@ -157,6 +162,7 @@ impl ServerCore {
         let start = Instant::now();
         let started_unix_ms = unix_ms();
         let capture_f0 = options.capture_f0;
+        let capture_features = options.capture_features;
         let shared_models = self.shared_models.status();
 
         let (snapshot, key, lease) = {
@@ -173,11 +179,17 @@ impl ServerCore {
                 return Err(conflict("stop live conversion and any other replay first"));
             }
             let mut snapshot = desired.clone();
-            let id = snapshot
-                .model
+            let id = options
+                .model_id
                 .clone()
+                .or_else(|| snapshot.model.clone())
                 .ok_or_else(|| conflict("no model is selected"))?;
             let model = self.shared.store.get(&id)?;
+            if snapshot.model.as_deref() != Some(&id) {
+                snapshot.model = Some(id.clone());
+                snapshot.model_settings = model.settings.clone();
+                snapshot.index_rev = model.has_index.then_some(model.index_rev);
+            }
             apply_overrides(&mut snapshot, options);
             snapshot.model_settings.validate(Some(model.n_speakers))?;
             if !matches!(snapshot.global.backend.as_str(), "cpu" | "directml") {
@@ -242,6 +254,14 @@ impl ServerCore {
         ensure_current()?;
         let mut engine = rvcn::Engine::new(&config)?;
         ensure_current()?;
+        let current_index = || -> ServerCoreResult<()> {
+            let meta = self.shared.store.get(&key.model)?;
+            if snapshot.index_rev != meta.has_index.then_some(meta.index_rev) {
+                return Err(conflict("the replay index changed"));
+            }
+            Ok(())
+        };
+        current_index()?;
         let info = engine.info().clone();
         let nominal_latency = (info.latency_sec * f64::from(sample_rate) - 1e-9).ceil() as usize;
         let limit = input.len() + nominal_latency;
@@ -258,6 +278,7 @@ impl ServerCore {
         let input_frames = input.len();
         let mut trace =
             (capture_f0 && info.has_f0).then(|| TraceBuilder::new(input_frames, sample_rate));
+        let mut features = capture_features.then(|| FeatureTrace::new(input_frames, sample_rate));
         let mut current = ReplayProgress {
             input_frames,
             processed_frames: 0,
@@ -282,16 +303,24 @@ impl ServerCore {
             if let Some(trace) = &mut trace {
                 trace.collect(&engine);
             }
+            if let Some(features) = &mut features {
+                features.collect(&engine);
+            }
             current.processed_frames += block.len();
             progress(current);
         }
         ensure_current()?;
-        if let Some(trace) = &mut trace {
+        if trace.is_some() || features.is_some() {
             loop {
                 ensure_current()?;
                 let (tail, done) = engine.flush_step()?;
                 append_output(&mut output, tail, limit, &mut gate, mute_after_ms, out_gain)?;
-                trace.collect(&engine);
+                if let Some(trace) = &mut trace {
+                    trace.collect(&engine);
+                }
+                if let Some(features) = &mut features {
+                    features.collect(&engine);
+                }
                 if done {
                     break;
                 }
@@ -307,6 +336,7 @@ impl ServerCore {
             )?;
         }
         ensure_current()?;
+        current_index()?;
         if output.len() != limit {
             return Err(ServerCoreError::new(
                 "engine",
@@ -352,6 +382,7 @@ impl ServerCore {
             },
             output,
             f0_trace,
+            features: features.map_or_else(Vec::new, |trace| trace.frames),
         })
     }
 }

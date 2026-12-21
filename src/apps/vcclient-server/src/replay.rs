@@ -157,7 +157,7 @@ async fn run(mut socket: WebSocket, app: App, permit: OwnedSemaphorePermit) {
                 })
                 .map(|result| {
                     let wav = output_wav(request.sample_rate, &result.output);
-                    (result.manifest, wav, result.f0_trace)
+                    (result.manifest, wav, result.f0_trace, result.features)
                 });
             let _ = finish.send(result);
         });
@@ -190,10 +190,10 @@ async fn run(mut socket: WebSocket, app: App, permit: OwnedSemaphorePermit) {
         }
     };
     match outcome {
-        Ok(Ok((manifest, wav, trace))) => {
+        Ok(Ok((manifest, wav, trace, features))) => {
             if json_message(
                 &mut socket,
-                json!({ "type": "result", "manifest": manifest, "f0_trace": trace }),
+                json!({ "type": "result", "manifest": manifest, "f0_trace": trace, "features": features }),
             )
             .await
             {
