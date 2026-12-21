@@ -1,0 +1,24 @@
+name: CPU checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build the CPU engine and diagnostic tools
+        run: |
+          cmake -S src/engines/rvc -B "$RUNNER_TEMP/rvcn" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/rvcn" --parallel 2 --target rvcn_static rvcn_pth rvcn_index rvcn_resample
+      - name: Check common sample-rate conversions
+        run: |
+          "$RUNNER_TEMP/rvcn/rvcn_resample" --from 48000 --to 16000 --brief
+          "$RUNNER_TEMP/rvcn/rvcn_resample" --from 16000 --to 48000 --brief

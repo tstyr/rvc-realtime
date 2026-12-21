@@ -1,5 +1,15 @@
 # Realtime Voice Changer Client (VCClient) v3
 
+このリポジトリでは、Windows 11 と Radeon RX 7600 で、手持ちの RVC モデルを使うリアルタイム音声変換を検証しています。VCClient v3 の DirectML は移行候補です。モデル互換性と音質、遅延、長時間の安定性を現用環境と比較して採否を決めます。
+
+- [Windows でのビルドと起動](docs/development.md)
+- [ハードウェアと検証状況](docs/hardware-support.md)
+- [モデル互換性](docs/compatibility.md)
+- [計測手順](docs/performance.md)
+- [トラブルシューティング](docs/troubleshooting.md)
+
+以下の配布リンクと参考ベンチマークは上流プロジェクトのものです。
+
 [日本語](README.md) | [English](README_en.md) | [한국어](README_ko.md) | [中文](README_zh.md) | [Deutsch](README_de.md) | [Español](README_es.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [Русский](README_ru.md) | [Ελληνικά](README_el.md) | [العربية](README_ar.md) | [Bahasa Melayu](README_ms.md) | [Latina](README_la.md)
 
 AI を用いたリアルタイムのボイスチェンジャーです。Python や PyTorch を使わない独自の推論エンジンで動き、

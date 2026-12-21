@@ -1,0 +1,29 @@
+# Windows でのビルドと起動
+
+## クロスビルド
+
+固定した v3 を Linux または WSL でビルドします。上流 CI は Rust 1.96.1、`x86_64-pc-windows-gnu`、llvm-mingw 20240619 UCRT、Node.js 24、pnpm 10.28.1 を使います。`LLVM_MINGW` に展開先を設定します。取得元は [固定した CI 定義](https://github.com/w-okada/voice-changer/blob/ed1be2409e24347e5aa2a73d48a14d807c99c306/.github/workflows/build.yml) を参照してください。
+
+```bash
+bash src/apps/vcclient-server/tools/build_windows.sh --locked
+bash tools/package/package_windows.sh
+```
+
+1 行目はサーバーと確認用ツールを `src/apps/vcclient-server/target/x86_64-pc-windows-gnu/release/dist/` に生成します。2 行目は GUI を含む ZIP を `dist-package/` に出力します。Actions の `build` を手動起動する場合は Windows を選び、`release_tag` を空にするとビルド成果物として取得できます。
+
+## 隔離起動
+
+ハッシュと由来、スキャン結果を確認してから、新しいフォルダでサーバーの `--help` を確認します。
+
+```powershell
+.\vcclient-server.exe --data-dir .\test-data --listen 127.0.0.1 --port 28781 --no-auto-download
+Invoke-RestMethod http://127.0.0.1:28781/api/v1/info
+```
+
+共有モデルが必要な場合は [依存と成果物](security-and-supply-chain.md) の手順で照合します。切り戻すときは試験プロセスを終了し、現用版を普段どおり使います。
+
+## 変更時の検証
+
+- エンジンは Linux で `cmake -S src/engines/rvc -B src/engines/rvc/build-cpu` と `cmake --build src/engines/rvc/build-cpu --parallel 2`。
+- Rust は該当する crate で `cargo fmt --check` と `cargo test --locked`。モデルを使う試験は [サーバーの README](../src/apps/vcclient-server/README.md) を参照。
+- `src/apps/gui` は `pnpm install --frozen-lockfile`、`pnpm lint`、`pnpm typecheck`、`pnpm format:check`。
