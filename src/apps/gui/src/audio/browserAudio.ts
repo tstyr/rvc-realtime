@@ -368,10 +368,22 @@ export interface BrowserAudioStats {
 
 type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void> };
 
-async function playbackContext(sinkId: string | null): Promise<AudioContext> {
-  const ctx: SinkContext = new AudioContext({ latencyHint: "interactive" });
-  if (sinkId && sinkId !== "default" && ctx.setSinkId) await ctx.setSinkId(sinkId);
-  return ctx;
+async function voiceContext(sinkId: string | null = null): Promise<AudioContext> {
+  const options = { latencyHint: "interactive" } as const;
+  let ctx: SinkContext = new AudioContext(options);
+  const rate = ctx.sampleRate;
+  // デバイスの既定が 384 kHz などの場合、ブラウザに変換を任せて WS が受け付けるレートで処理する。
+  if (rate < 8000 || rate > 192000 || rate % 100 !== 0) {
+    await ctx.close();
+    ctx = new AudioContext({ ...options, sampleRate: 48000 });
+  }
+  try {
+    if (sinkId && sinkId !== "default" && ctx.setSinkId) await ctx.setSinkId(sinkId);
+    return ctx;
+  } catch (error) {
+    void ctx.close();
+    throw error;
+  }
 }
 
 /** 動いている音声クライアント。`stop()` で止める。 */
@@ -410,7 +422,7 @@ export class BrowserAudio {
         autoGainControl: o.autoGainControl,
       },
     });
-    const capture = new AudioContext({ latencyHint: "interactive" });
+    const capture = await voiceContext();
     this.contexts.push(capture);
     await capture.audioWorklet.addModule(module);
     const captureNode = new AudioWorkletNode(capture, "vc-capture", {
@@ -419,7 +431,7 @@ export class BrowserAudio {
     });
     capture.createMediaStreamSource(this.stream).connect(captureNode);
     // ---- 再生 (主の出力と、あればモニタ)
-    const play = await playbackContext(o.outputId);
+    const play = await voiceContext(o.outputId);
     this.contexts.push(play);
     await play.audioWorklet.addModule(module);
     const playNode = new AudioWorkletNode(play, "vc-playback", {
@@ -429,7 +441,7 @@ export class BrowserAudio {
     playNode.connect(play.destination);
     let monitorNode: AudioWorkletNode | null = null;
     if (o.monitorId) {
-      const mon = await playbackContext(o.monitorId);
+      const mon = await voiceContext(o.monitorId);
       this.contexts.push(mon);
       await mon.audioWorklet.addModule(module);
       monitorNode = new AudioWorkletNode(mon, "vc-playback", { numberOfInputs: 0, outputChannelCount: [2] });
