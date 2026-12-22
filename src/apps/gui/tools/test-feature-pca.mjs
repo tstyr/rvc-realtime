@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { projectShared } from "../src/views/debug/replay/featurePca.ts";
+import { projectDistributions, projectShared } from "../src/views/debug/replay/featurePca.ts";
 
 test("paired feature vectors use the same basis and origin", () => {
   const a = [
@@ -25,4 +25,24 @@ test("incompatible and nonfinite vectors cannot be projected", () => {
   assert.equal(projectShared([[1]], [[1]]), null);
   assert.equal(projectShared([[1], [2]], [[1, 2], [3]]), null);
   assert.equal(projectShared([[1], [2]], [[1], [NaN]]), null);
+});
+
+test("independent sets use equal counts and keep the start and end of longer recordings", () => {
+  const longer = [
+    [1, 4],
+    [2, 4],
+    [3, 4],
+    [4, 4],
+    [5, 4],
+  ];
+  const shorter = [
+    [1, 4],
+    [3, 4],
+    [5, 4],
+  ];
+  const projection = projectDistributions(longer, shorter);
+  assert(projection);
+  assert.deepEqual(projection.first, projection.second);
+  assert.equal(projection.first.length, 3);
+  assert.equal(projectDistributions([[1, 4]], shorter), null);
 });

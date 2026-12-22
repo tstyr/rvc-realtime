@@ -42,3 +42,12 @@ export function projectShared(first: number[][], second: number[][]) {
   const points = centered.map((row) => [dot(row, axes[0]!), dot(row, axes[1]!)] as const);
   return { first: points.slice(0, first.length), second: points.slice(first.length) };
 }
+
+/** Balance the two recordings before fitting their common, descriptive PCA basis. */
+export function projectDistributions(first: number[][], second: number[][]) {
+  const count = Math.min(first.length, second.length);
+  if (count < 2) return null;
+  const sample = (rows: number[][]) =>
+    Array.from({ length: count }, (_, i) => rows[Math.round((i * (rows.length - 1)) / (count - 1))]!);
+  return projectShared(sample(first), sample(second));
+}

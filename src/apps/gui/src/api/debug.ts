@@ -90,6 +90,7 @@ export interface ReplayManifest {
   index_revision: number | null;
   input_pcm_sha256: string;
   model_sha256: string;
+  feature_extractor_sha256?: string;
   index_sha256?: string | null;
   sample_rate: number;
   input_frames: number;
