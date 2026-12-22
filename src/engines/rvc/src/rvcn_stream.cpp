@@ -279,7 +279,7 @@ struct rvcn_stream {
   int64_t mark_prev_end = 0;
   int64_t in_total = 0, out_produced = 0, out_written = 0, chunks = 0, input_end_written = 0, input_end_converted = 0;
   double rs_in_acc = 0;  // input conversion time since the last chunk
-  bool flushed = false;  // nothing accepted since the last flush
+  int64_t flush_target = -1;  // -1 until a flush is requested for the current input
   bool last_chunk_valid = false;
   ~rvcn_stream() {
     if (be.self && be.destroy) be.destroy(be.self);
@@ -339,7 +339,7 @@ void clear_state(rvcn_stream* s) {
   s->mark_prev_end = 0;
   s->in_total = s->out_produced = s->out_written = s->chunks = s->input_end_written = s->input_end_converted = 0;
   s->rs_in_acc = 0;
-  s->flushed = false;
+  s->flush_target = -1;
   s->last_chunk_valid = false;
 }
 
@@ -492,6 +492,29 @@ int32_t deliver(rvcn_stream* s, float* out, int32_t cap) {
     ++s->mark_head;
   }
   return int32_t(n);
+}
+
+int flush_audio(rvcn_stream* s, bool one_chunk) {
+  static const float zeros[kPiece] = {};
+  if (s->flush_target < 0) {
+    const rvcn_stream_info& i = s->info;
+    // Keep the target based on real input, even when padding spans several calls.
+    s->flush_target = s->in_total == 0 ? 0 :
+      (s->in_total * i.out_sample_rate + i.in_sample_rate - 1) / i.in_sample_rate +
+      int64_t(std::ceil(i.latency_sec * i.out_sample_rate - 1e-9));
+  }
+  while (s->out_produced < s->flush_target) {
+    int64_t need = int64_t(s->rs_in.inputs_for(uint64_t(s->chunks + 1) * uint64_t(s->block))) - s->in_total;
+    if (need < 1) need = 1;
+    while (need > 0) {
+      const size_t take = size_t(std::min<int64_t>(need, int64_t(kPiece)));
+      const int r = feed(s, zeros, take);
+      if (r != RVCN_OK) return r;
+      need -= int64_t(take);
+    }
+    if (one_chunk) break;
+  }
+  return RVCN_OK;
 }
 
 }  // namespace
@@ -702,7 +725,7 @@ int rvcn_stream_process(rvcn_stream* s, const float* in, int32_t n_in, float* ou
     return RVCN_ERR_ARG;
   }
   return guard(RVCN_ERR_RUNTIME, [&] {
-    if (n_in > 0) s->flushed = false;
+    if (n_in > 0) s->flush_target = -1;
     const int r = feed(s, in, size_t(n_in));
     if (r != RVCN_OK) return r;
     const int32_t n = deliver(s, out, cap);
@@ -718,25 +741,24 @@ int rvcn_stream_flush(rvcn_stream* s, float* out, int32_t cap, int32_t* n_out) {
     return RVCN_ERR_ARG;
   }
   return guard(RVCN_ERR_RUNTIME, [&] {
-    static const float zeros[kPiece] = {};
-    const rvcn_stream_info& i = s->info;
-    // everything that corresponds to the input accepted so far: its length at the output rate + the latency
-    const int64_t target = (s->in_total * i.out_sample_rate + i.in_sample_rate - 1) / i.in_sample_rate +
-                           int64_t(std::ceil(i.latency_sec * i.out_sample_rate - 1e-9));
-    while (!s->flushed && s->in_total > 0 && s->out_produced < target) {
-      // zeros up to the end of the current chunk
-      int64_t need = int64_t(s->rs_in.inputs_for(uint64_t(s->chunks + 1) * uint64_t(s->block))) - s->in_total;
-      if (need < 1) need = 1;
-      while (need > 0) {
-        const size_t take = size_t(std::min<int64_t>(need, int64_t(kPiece)));
-        const int r = feed(s, zeros, take);
-        if (r != RVCN_OK) return r;
-        need -= int64_t(take);
-      }
-    }
-    s->flushed = true;
+    const int r = flush_audio(s, false);
+    if (r != RVCN_OK) return r;
     const int32_t n = deliver(s, out, cap);
     if (n_out) *n_out = n;
+    return int(RVCN_OK);
+  });
+}
+
+int rvcn_stream_flush_step(rvcn_stream* s, int32_t* done) {
+  if (!s || !done) {
+    seterr("rvcn_stream_flush_step: invalid argument");
+    return RVCN_ERR_ARG;
+  }
+  *done = 0;
+  return guard(RVCN_ERR_RUNTIME, [&] {
+    const int r = flush_audio(s, true);
+    if (r != RVCN_OK) return r;
+    *done = s->out_produced >= s->flush_target;
     return int(RVCN_OK);
   });
 }

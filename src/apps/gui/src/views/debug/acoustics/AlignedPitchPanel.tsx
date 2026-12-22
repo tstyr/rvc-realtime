@@ -19,14 +19,20 @@ function Comparison({ result, input, output }: { result: PitchPair; input: File;
   const [time, setTime] = useState(0);
   const [scale, setScale] = useState<PitchScale>("hz");
   const [manual, setManual] = useState("");
-  const [origin, setOrigin] = useState("");
+  const [origin, setOrigin] = useState(result.capture?.replay ? "0" : "");
   const [target, setTarget] = useState(String(result.capture?.shift ?? 0));
   const [playing, setPlaying] = useState<Role | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const source = useRef<{ url: string; role: Role } | null>(null);
   const duration = result.inputSeconds * 1000;
+  const replay = result.capture?.replay;
+  const nominalLag = replay ? (1000 * replay.latency_samples) / replay.wave_sample_rate : null;
   const lag =
-    manual === "" && result.alignment?.reliable ? result.alignment.lagMs : numberIn(manual, -30_000, 30_000);
+    manual === ""
+      ? result.alignment?.reliable
+        ? result.alignment.lagMs
+        : nominalLag
+      : numberIn(manual, -30_000, 30_000);
   const anchor = numberIn(origin, -3_600_000, 86_400_000);
   const shift = numberIn(target, -48, 48);
   const streams = useMemo(() => {
@@ -121,7 +127,7 @@ function Comparison({ result, input, output }: { result: PitchPair; input: File;
             max={30_000}
             step="any"
             value={manual}
-            placeholder={result.alignment?.reliable ? String(result.alignment.lagMs) : t.none}
+            placeholder={lag === null ? t.none : String(Number(lag.toFixed(2)))}
             onChange={(e) => {
               audio.current?.pause();
               setManual(e.target.value);
@@ -156,7 +162,11 @@ function Comparison({ result, input, output }: { result: PitchPair; input: File;
         ) : null}
       </div>
       <p className="muted" role="status" data-testid="aligned-estimate">
-        {result.alignment?.reliable ? `${t.estimatedLag} ${result.alignment.lagMs} ms` : t.uncertainLag}
+        {result.alignment?.reliable
+          ? `${t.estimatedLag} ${result.alignment.lagMs} ms`
+          : nominalLag === null
+            ? t.uncertainLag
+            : `${t.replayNominalLag} ${nominalLag.toFixed(2)} ms`}
         {result.alignment
           ? ` · ${t.correlation} ${result.alignment.correlation.toFixed(2)} · ${t.peakSeparation} ${result.alignment.separation.toFixed(2)}`
           : ""}
@@ -263,10 +273,16 @@ function Comparison({ result, input, output }: { result: PitchPair; input: File;
   );
 }
 
-export default function AlignedPitchPanel({ onBack }: { onBack: () => void }) {
+export default function AlignedPitchPanel({
+  onBack,
+  initialFiles,
+}: {
+  onBack: () => void;
+  initialFiles?: PitchPairRequest;
+}) {
   const t = debugText(useStore((s) => s.lang));
   const busy = useStore((s) => s.status?.state === "running" || s.status?.state === "loading");
-  const [files, setFiles] = useState<Partial<PitchPairRequest>>({});
+  const [files, setFiles] = useState<Partial<PitchPairRequest>>(initialFiles ?? {});
   const [state, setState] = useState<JobState>("idle");
   const [result, setResult] = useState<PitchPair | null>(null);
   const task = useRef<Worker | null>(null);
@@ -346,6 +362,9 @@ export default function AlignedPitchPanel({ onBack }: { onBack: () => void }) {
               setState("idle");
             }}
           />
+          {initialFiles?.[role] && initialFiles[role] === files[role] ? (
+            <small className="muted">{initialFiles[role].name}</small>
+          ) : null}
         </label>
       ))}
       {state === "working" ? <p role="status">{t.analyzing}</p> : null}

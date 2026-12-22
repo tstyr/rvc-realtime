@@ -511,7 +511,9 @@ p50 / p95 / p99 は直近最大 512 ブロックの値で、標本数は `proc_w
 
 `debug/capabilities.replay` が true のサーバーで使える。ループバック限定で、採取接続と同じ同時 1 接続の枠を使う。ライブ停止中に選択されたモデルと設定を使う。
 
-1. テキストで `{"sample_rate":48000,"options":{"backend":"directml","pitch_shift":12}}` を送る。レートは 8000〜192000 Hz の 100 の倍数。オプションの `backend`、`pitch_shift`、`index_ratio`、`protect` は省略時に現在値を使用する。
+1. テキストで `{"sample_rate":48000,"options":{"backend":"directml","pitch_shift":12}}` を送る。レートは 8000〜192000 Hz の 100 の倍数。オプションの `backend`、`pitch_shift`、`index_ratio`、`protect` は省略時に現在値を使用する。`debug/capabilities.replay_f0` が true の場合、`options.capture_f0: true` でこの試行の F0 採取を有効にできる。
 2. バイナリ 1 メッセージで正規化したモノラル f32 LE の PCM を送る。無効値・空・30 秒超は拒否される。各入力メッセージの待ち時間は 12 秒。
 3. `{"type":"progress","progress":{"input_frames", "processed_frames", "engine_ready"}}` を最大 5 Hz で返す。接続切断で中止する。ジョブ上限は 180 秒で、現在のネイティブ呼び出しが終わった時点でエンジンを解放する。
-4. 成功時に `{"type":"result","manifest":{...}}`、続いて IEEE float 32-bit WAV のバイナリ 1 メッセージを返す。`output_frames` は入力長と公称遅延に対応し、WAV のレートは入力レートと同じ。エラーは `{"type":"error","code":"..."}` を返す。
+4. 成功時に `{"type":"result","manifest":{...},"f0_trace":null|{...}}`、続いて IEEE float 32-bit WAV のバイナリ 1 メッセージを返す。`output_frames` は入力長と公称遅延に対応し、WAV のレートは入力レートと同じ。エラーは `{"type":"error","code":"..."}` を返す。
+
+F0 採取未指定・F0 なし・有効フレームなしの場合は `f0_trace` が `null`。取得した場合は `schema_version: 1`、`kind: "replay_f0"`、`sample_rate: 16000`、`hop_samples: 160`、`wave_sample_rate`、`input_frames`、`output_frames`、`latency_samples`、`pitch_shift`、`captured_chunks` と `frames` を返す。先頭は入力の 0 サンプル、1 行は 10 ms で、`[RMVPE の Hz, 合成に渡した Hz, 離散ピッチ]` の各値は欠測時に `null`。無声は 0 Hz。WAV のサンプル数は `wave_sample_rate` に対応する。F0 の座標は WAV 出力の遅延を含まない。

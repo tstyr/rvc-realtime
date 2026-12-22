@@ -34,8 +34,8 @@ pub mod wasapi_exclusive;
 
 pub use crate::service::{
     BuildStatus, EngineIndexStatus, EngineStatus, InputKind, MAX_REPLAY_SECONDS, ModelPatch,
-    OutputKind, PerfStatus, ReplayOptions, ReplayProgress, ReplayResult, Route, ServerCore,
-    ServerCoreOptions, State, Status,
+    OutputKind, PerfStatus, ReplayF0Trace, ReplayOptions, ReplayProgress, ReplayResult, Route,
+    ServerCore, ServerCoreOptions, State, Status,
 };
 pub use error::{ServerCoreError, ServerCoreResult};
 pub use gpu_runtime::{GpuRuntimeState, GpuRuntimeStatus};

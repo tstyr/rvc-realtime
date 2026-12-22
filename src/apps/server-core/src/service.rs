@@ -38,7 +38,7 @@ use std::{
 };
 
 mod replay;
-pub use replay::{MAX_REPLAY_SECONDS, ReplayOptions, ReplayProgress, ReplayResult};
+pub use replay::{MAX_REPLAY_SECONDS, ReplayF0Trace, ReplayOptions, ReplayProgress, ReplayResult};
 
 const DEVICE_RING_FRAMES: usize = (192_000usize * 2).next_power_of_two();
 

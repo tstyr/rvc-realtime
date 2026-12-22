@@ -153,6 +153,58 @@ test("rejects malformed F0 captures and mixed sessions", () => {
   }
 });
 
+function replayPitchFixture() {
+  return {
+    schema_version: 1,
+    kind: "replay_f0",
+    sample_rate: 16000,
+    hop_samples: 160,
+    wave_sample_rate: 48000,
+    input_frames: 1440,
+    output_frames: 2440,
+    latency_samples: 1000,
+    pitch_shift: 12,
+    captured_chunks: 5,
+    frames: [
+      [170, 340, 72],
+      [0, 0, 1],
+      [null, null, null],
+    ],
+  };
+}
+
+test("replay F0 uses its input time axis and preserves both missing and unvoiced data", () => {
+  const trace = decodePitchCapture(traceBytes(replayPitchFixture()));
+  const reference = { f0_hz: new Float32Array(4), window_ms: 0, hop_ms: 10 };
+  const frames = captureTracks(trace, reference, 0);
+  assert.equal(trace.shift, 12);
+  assert.equal(trace.replay.latency_samples, 1000);
+  assert.deepEqual(Array.from(frames.rmvpe), [170, 0, NaN, NaN]);
+  assert.deepEqual(Array.from(frames.conditioning), [340, 0, NaN, NaN]);
+  assert.deepEqual(Array.from(frames.coarse), [72, 1, NaN, NaN]);
+});
+
+test("rejects replay F0 files with invalid geometry or inconsistent missing pitch", () => {
+  for (const corrupt of [
+    (file) => file.output_frames++,
+    (file) => file.input_frames++,
+    (file) => (file.frames[2][2] = 1),
+    (file) => (file.hop_samples = 320),
+    (file) => (file.pitch_shift = 49),
+  ]) {
+    const file = replayPitchFixture();
+    corrupt(file);
+    assert.throws(() => decodePitchCapture(traceBytes(file)));
+  }
+});
+
+test("the supported pitch shift may take synthesis conditioning beyond the input range", () => {
+  const file = replayPitchFixture();
+  file.pitch_shift = 48;
+  file.frames[0] = [1500, 24000, 255];
+  assert.equal(decodePitchCapture(traceBytes(file)).replay.frames[0][1], 24000);
+});
+
 test("F0 error excludes missing and unvoiced pitch values while tracking voicing and octave candidates", () => {
   const input = { f0_hz: Float32Array.of(200, 200, 0, 220, 0, 140), window_ms: 35, hop_ms: 10 };
   const output = { f0_hz: Float32Array.of(0, 400, 800, 0, 0, 280), window_ms: 35, hop_ms: 10 };

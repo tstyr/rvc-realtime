@@ -29,6 +29,47 @@ fn tone(n: usize) -> Vec<f32> {
 }
 
 #[test]
+fn flush_steps_preserve_the_batch_tail_and_expose_each_f0_window() {
+    let Some(a) = assets() else { return };
+    let mut cfg = config(&a, "test_voice_v2_40k");
+    cfg.in_sample_rate = Some(44_100);
+    cfg.out_sample_rate = Some(48_000);
+    cfg.chunk_sec = 0.02;
+    cfg.crossfade_sec = 0.02;
+    cfg.sola_sec = 0.08;
+    let input = tone(9_127);
+    let (expected, position) = {
+        let mut engine = Engine::new(&cfg).unwrap();
+        engine.process(&input).unwrap();
+        (engine.flush().unwrap().to_vec(), engine.position())
+    };
+    let mut engine = Engine::new(&cfg).unwrap();
+    assert_eq!(engine.flush_step().unwrap(), (&[][..], true));
+    engine.process(&input).unwrap();
+    let mut output = Vec::new();
+    let mut snapshot = rvcn::F0Snapshot::default();
+    let mut steps = 0;
+    loop {
+        let before = engine.position().chunks;
+        let (tail, done) = engine.flush_step().unwrap();
+        output.extend_from_slice(tail);
+        assert_eq!(engine.position().chunks, before + 1);
+        engine.f0_snapshot(&mut snapshot).unwrap();
+        assert_eq!(snapshot.chunk() as u64, before + 1);
+        assert!(!snapshot.frames().is_empty());
+        steps += 1;
+        if done {
+            break;
+        }
+        assert!(steps < 12);
+    }
+    assert!(steps > 1);
+    assert_eq!(output, expected);
+    assert_eq!(engine.position(), position);
+    assert_eq!(engine.flush_step().unwrap(), (&[][..], true));
+}
+
+#[test]
 fn backends_and_probe() {
     assert_eq!(rvcn::abi_version(), 5);
     let list = rvcn::backends();

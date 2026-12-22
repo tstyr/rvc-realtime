@@ -6,7 +6,11 @@ export interface Wave {
   samples: Float32Array;
 }
 
-export function decodeWave(bytes: ArrayBuffer): Wave {
+export function replaySampleRate(rate: number) {
+  return Math.floor(rate / 100) * 100;
+}
+
+export function decodeWave(bytes: ArrayBuffer, maxSeconds = MAX_WAV_SECONDS): Wave {
   if (bytes.byteLength < 44 || bytes.byteLength > MAX_WAV_BYTES) {
     throw new Error("WAV file size is outside the supported range");
   }
@@ -75,7 +79,7 @@ export function decodeWave(bytes: ArrayBuffer): Wave {
     throw new Error("Unsupported WAV encoding, sample rate, or channel count");
   }
   const frames = dataLength / alignment;
-  if (frames / rate > MAX_WAV_SECONDS || frames < rate * 0.05) throw new Error("Unsupported WAV duration");
+  if (frames / rate > maxSeconds || frames < rate * 0.05) throw new Error("Unsupported WAV duration");
 
   const samples = new Float32Array(frames);
   for (let i = 0; i < frames; i++) {

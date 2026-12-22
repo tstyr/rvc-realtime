@@ -1,4 +1,4 @@
-import type { DebugPitchSnapshot } from "../../../api/debug";
+import type { DebugPitchSnapshot, ReplayF0Trace } from "../../../api/debug";
 import type { PitchTrack } from "./analysis";
 import type { Wave } from "./wav";
 
@@ -69,10 +69,9 @@ export function estimateAlignment(input: Wave, output: Wave): Alignment | null {
   };
 }
 
-export interface PitchCapture {
-  windows: DebugPitchSnapshot[];
-  shift: number;
-}
+export type PitchCapture = { shift: number } & (
+  { windows: DebugPitchSnapshot[]; replay?: never } | { replay: ReplayF0Trace }
+);
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -84,13 +83,79 @@ function integer(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value);
 }
 
-function hz(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 10_000;
+function hz(value: unknown, maximum = 10_000): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= maximum;
+}
+
+// The synthesis condition can exceed the RMVPE estimate by 48 semitones (16×).
+const MAX_CONDITION_HZ = 40_000;
+
+function decodeReplayCapture(file: Record<string, unknown>): PitchCapture {
+  const rate = file.wave_sample_rate;
+  const input = file.input_frames;
+  const latency = file.latency_samples;
+  const shift = file.pitch_shift;
+  const chunks = file.captured_chunks;
+  if (
+    file.schema_version !== 1 ||
+    file.sample_rate !== 16000 ||
+    file.hop_samples !== 160 ||
+    !integer(rate) ||
+    rate < 8000 ||
+    rate > 192000 ||
+    rate % 100 !== 0 ||
+    !integer(input) ||
+    input < 1 ||
+    input > 30 * rate ||
+    !integer(latency) ||
+    latency < 0 ||
+    latency > rate ||
+    file.output_frames !== input + latency ||
+    typeof shift !== "number" ||
+    !Number.isFinite(shift) ||
+    Math.abs(shift) > 48 ||
+    !integer(chunks) ||
+    chunks < 1 ||
+    chunks > 3200 ||
+    !Array.isArray(file.frames) ||
+    file.frames.length !== Math.ceil((input * 100) / rate)
+  )
+    throw new Error("Invalid replay F0 capture");
+  const frames = file.frames.map((frame): ReplayF0Trace["frames"][number] => {
+    if (
+      !Array.isArray(frame) ||
+      frame.length !== 3 ||
+      !(frame[0] === null || hz(frame[0])) ||
+      !(
+        (frame[1] === null && frame[2] === null) ||
+        (hz(frame[1], MAX_CONDITION_HZ) && integer(frame[2]) && frame[2] >= 0 && frame[2] <= 255)
+      )
+    )
+      throw new Error("Invalid replay F0 frame");
+    return [frame[0], frame[1], frame[2]];
+  });
+  return {
+    shift,
+    replay: {
+      kind: "replay_f0",
+      schema_version: 1,
+      sample_rate: 16000,
+      hop_samples: 160,
+      wave_sample_rate: rate,
+      input_frames: input,
+      output_frames: input + latency,
+      latency_samples: latency,
+      pitch_shift: shift,
+      captured_chunks: chunks,
+      frames,
+    },
+  };
 }
 
 export function decodePitchCapture(bytes: ArrayBuffer): PitchCapture {
   if (bytes.byteLength > MAX_TRACE_BYTES) throw new Error("F0 capture history limit");
   const file = record(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+  if (file?.kind === "replay_f0") return decodeReplayCapture(file);
   const model = record(record(record(file?.context)?.settings)?.model);
   const shift = model?.pitch_shift;
   if (
@@ -138,7 +203,7 @@ export function decodePitchCapture(bytes: ArrayBuffer): PitchCapture {
         !Array.isArray(frame) ||
         frame.length !== 3 ||
         !hz(frame[0]) ||
-        !hz(frame[1]) ||
+        !hz(frame[1], MAX_CONDITION_HZ) ||
         !integer(frame[2]) ||
         frame[2] < 0 ||
         frame[2] > 255
@@ -172,10 +237,22 @@ export function captureTracks(capture: PitchCapture, reference: PitchTrack, orig
   const rmvpe = new Float32Array(n).fill(NaN);
   const conditioning = new Float32Array(n).fill(NaN);
   const coarse = new Float32Array(n).fill(NaN);
-  const rawPriority = new Uint8Array(n);
-  const conditionPriority = new Uint8Array(n);
   const at = (sample: number) =>
     Math.round((sample / 16 - originMs - timestamp(reference, 0)) / reference.hop_ms);
+  if (capture.replay) {
+    for (const [frame, [raw, shifted, code]] of capture.replay.frames.entries()) {
+      const index = at(frame * 160);
+      if (index < 0 || index >= n) continue;
+      if (raw !== null) rmvpe[index] = raw;
+      if (shifted !== null && code !== null) {
+        conditioning[index] = shifted;
+        coarse[index] = code;
+      }
+    }
+    return { rmvpe, conditioning, coarse };
+  }
+  const rawPriority = new Uint8Array(n);
+  const conditionPriority = new Uint8Array(n);
   for (const window of capture.windows) {
     for (const [frame, [raw, shifted, code]] of window.frames.entries()) {
       const input = window.rmvpe_first_sample + frame * 160;

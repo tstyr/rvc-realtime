@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ReplayManifest, ReplayMessage, ReplayOptions } from "../../../api/debug";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import type { ReplayF0Trace, ReplayManifest, ReplayMessage, ReplayOptions } from "../../../api/debug";
 import { client, useStore } from "../../../store";
+import type { PitchPairRequest } from "../acoustics/pitchPair";
 import { saveBlob } from "../export";
 import { debugText } from "../strings";
 
@@ -8,6 +9,8 @@ interface Take {
   id: number;
   wav: Blob;
   manifest: ReplayManifest;
+  trace: ReplayF0Trace | null;
+  f0Requested: boolean;
 }
 
 interface Job {
@@ -17,6 +20,7 @@ interface Job {
 }
 
 type Phase = "idle" | "reading" | "building" | "converting";
+const AlignedPitchPanel = lazy(() => import("../acoustics/AlignedPitchPanel"));
 
 function ReplayAudio({ file, takes }: { file: File; takes: Take[] }) {
   const t = debugText(useStore((s) => s.lang));
@@ -80,7 +84,7 @@ const overrides = [
   { key: "protect", label: "replayProtect", min: 0, max: 0.5, step: 0.01 },
 ] as const;
 
-export default function ReplayPanel({ onBack }: { onBack: () => void }) {
+export default function ReplayPanel({ onBack, allowF0 }: { onBack: () => void; allowF0: boolean }) {
   const t = debugText(useStore((s) => s.lang));
   const connected = useStore((s) => s.connected);
   const busy = useStore((s) => s.status?.state === "running" || s.status?.state === "loading");
@@ -92,6 +96,8 @@ export default function ReplayPanel({ onBack }: { onBack: () => void }) {
   const [error, setError] = useState("");
   const [percent, setPercent] = useState(0);
   const [takes, setTakes] = useState<Take[]>([]);
+  const [captureF0, setCaptureF0] = useState(false);
+  const [comparison, setComparison] = useState<PitchPairRequest | null>(null);
   const job = useRef<Job | null>(null);
   const nextId = useRef(1);
   const clear = useCallback(() => {
@@ -114,6 +120,7 @@ export default function ReplayPanel({ onBack }: { onBack: () => void }) {
   const start = () => {
     if (!file || busy || !connected || job.current) return;
     const options: ReplayOptions = {};
+    if (allowF0 && captureF0) options.capture_f0 = true;
     if (backend === "cpu" || backend === "directml") options.backend = backend;
     for (const { key, min, max } of overrides) {
       if (values[key] === "") continue;
@@ -157,6 +164,7 @@ export default function ReplayPanel({ onBack }: { onBack: () => void }) {
         current.socket = socket;
         setPhase("building");
         let manifest: ReplayManifest | undefined;
+        let trace: ReplayF0Trace | null = null;
         socket.onopen = () => {
           if (job.current !== current) return;
           socket.send(JSON.stringify({ sample_rate: data.rate, options }));
@@ -173,6 +181,8 @@ export default function ReplayPanel({ onBack }: { onBack: () => void }) {
               id: nextId.current++,
               wav: reply.slice(0, reply.size, "audio/wav"),
               manifest,
+              trace,
+              f0Requested: options.capture_f0 === true,
             };
             stop();
             setTakes((previous) => [...previous.slice(-1), take]);
@@ -181,9 +191,10 @@ export default function ReplayPanel({ onBack }: { onBack: () => void }) {
           try {
             const message = JSON.parse(String(reply)) as ReplayMessage;
             if (message.type === "error") fail(message.code);
-            else if (message.type === "result" && message.manifest.schema_version === 1)
+            else if (message.type === "result" && message.manifest.schema_version === 1) {
               manifest = message.manifest;
-            else if (message.type === "progress" && message.progress.engine_ready) {
+              trace = message.f0_trace ?? null;
+            } else if (message.type === "progress" && message.progress.engine_ready) {
               setPhase("converting");
               setPercent(
                 Math.floor((100 * message.progress.processed_frames) / message.progress.input_frames),
@@ -215,6 +226,13 @@ export default function ReplayPanel({ onBack }: { onBack: () => void }) {
             : error === "invalid_argument"
               ? t.replayInvalid
               : t.replayFailed;
+  if (comparison) {
+    return (
+      <Suspense fallback={<p role="status">{t.loading}</p>}>
+        <AlignedPitchPanel onBack={() => setComparison(null)} initialFiles={comparison} />
+      </Suspense>
+    );
+  }
 
   return (
     <section className="stack">
@@ -280,6 +298,18 @@ export default function ReplayPanel({ onBack }: { onBack: () => void }) {
           </label>
         ))}
       </div>
+      {allowF0 ? (
+        <label>
+          <input
+            type="checkbox"
+            checked={captureF0}
+            disabled={active}
+            data-testid="replay-capture-f0"
+            onChange={(e) => setCaptureF0(e.target.checked)}
+          />{" "}
+          {t.replayCaptureF0}
+        </label>
+      ) : null}
       {active ? (
         <div className="row" role="status">
           <span>
@@ -301,7 +331,7 @@ export default function ReplayPanel({ onBack }: { onBack: () => void }) {
         <>
           <ReplayAudio file={file} takes={takes} />
           <p className="muted">{t.replayPlayback}</p>
-          {takes.map(({ id, wav, manifest }) => (
+          {takes.map(({ id, wav, manifest, trace, f0Requested }) => (
             <section key={id} className="stack" data-testid="replay-take">
               <h3>
                 {t.replayTake} {id}
@@ -344,7 +374,37 @@ export default function ReplayPanel({ onBack }: { onBack: () => void }) {
                 >
                   {t.saveJson}
                 </button>
+                {trace ? (
+                  <>
+                    <button
+                      onClick={() =>
+                        saveBlob(
+                          new Blob([JSON.stringify(trace)], { type: "application/json" }),
+                          `rvc-replay-${id}-f0.json`,
+                        )
+                      }
+                    >
+                      {t.replaySaveF0}
+                    </button>
+                    <button
+                      disabled={active}
+                      data-testid="replay-compare-f0"
+                      onClick={() =>
+                        setComparison({
+                          input: file,
+                          output: new File([wav], `rvc-replay-${id}.wav`, { type: "audio/wav" }),
+                          trace: new File([JSON.stringify(trace)], `rvc-replay-${id}-f0.json`, {
+                            type: "application/json",
+                          }),
+                        })
+                      }
+                    >
+                      {t.alignedPitch}
+                    </button>
+                  </>
+                ) : null}
               </div>
+              {f0Requested && !trace ? <p className="muted">{t.replayF0Unavailable}</p> : null}
             </section>
           ))}
         </>

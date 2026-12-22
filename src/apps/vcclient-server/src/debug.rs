@@ -67,6 +67,7 @@ pub(super) async fn capabilities(
         "sample_interval_ms": SAMPLE_INTERVAL.as_millis(),
         "session_limit_ms": SESSION_LIMIT.as_millis(),
         "replay": true,
+        "replay_f0": true,
     })))
 }
 
