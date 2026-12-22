@@ -62,10 +62,11 @@ class FeatureIndex {
 
   // header_only: validate the header and the list table against the file size, load nothing (search() must not be
   // called; memory_bytes() tells what a full load will hold).
-  explicit FeatureIndex(const std::string& path, bool header_only = false) {
+  explicit FeatureIndex(const std::string& path, bool header_only = false, size_t file_limit = 0) {
     const double t0 = now_ms();
     Reader r(path);
     file_bytes = r.size;
+    if (file_limit && file_bytes > file_limit) throw std::runtime_error("index: diagnostic file limit");
     char cc[4];
     r.read(cc, 4);
     if (std::memcmp(cc, "IwFl", 4) != 0)
@@ -163,6 +164,11 @@ class FeatureIndex {
     return est_bytes_ ? est_bytes_ : (cent_.n + vec_.n) * 4 + ids_.size() * 8 + off_.size() * sizeof(size_t) + cnorm_.size() * 4;
   }
   const float* centroids() const { return cent_.p; }
+  const float* vector_at(size_t row) const { return vec_.p + row * D; }  // loaded index, row < ntotal
+  int64_t id_at(size_t row) const { return ids_[row]; }
+  size_t row_of(const float* vector) const { return size_t(vector - vec_.p) / D; }  // a hit from this index
+  size_t list_at(size_t row) const { return size_t(std::upper_bound(off_.begin(), off_.end(), row) - off_.begin() - 1); }
+  size_t list_size(size_t list) const { return off_[list + 1] - off_[list]; }
 
   // Scratch for up to `max_queries` queries per call (no allocation in search()).
   void prepare(int max_queries) {
@@ -219,14 +225,14 @@ class FeatureIndex {
     });
   }
 
-  // Official weighting of the hits: out = sum_k w_k * vec_k, w_k = (1 / dist_k)^2 normalised.  false: no hit.
-  static bool weighted(const Hit& h, float* out) {
+  // False means use the nearest hit directly. Unused weights are zero.
+  static bool normalized_weights(const Hit& h, float (&w)[K]) {
+    std::fill_n(w, K, 0.f);
     if (h.n == 0) return false;
-    if (h.dist[0] <= 0.f) {  // exact match (see the header comment)
-      std::memcpy(out, h.vec[0], sizeof(float) * D);
-      return true;
+    if (h.dist[0] <= 0.f) {
+      w[0] = 1.f;
+      return false;
     }
-    float w[K] = {};
     for (int k = 0; k < h.n; ++k) {
       const float inv = 1.f / h.dist[k];
       w[k] = inv * inv;
@@ -234,10 +240,22 @@ class FeatureIndex {
     // numpy sums 8 fp32 values pairwise
     const float sum = ((w[0] + w[1]) + (w[2] + w[3])) + ((w[4] + w[5]) + (w[6] + w[7]));
     if (!(sum > 0.f) || !std::isfinite(sum)) {  // weights under- or overflowed: fall back to the nearest hit
+      std::fill_n(w, K, 0.f);
+      w[0] = 1.f;
+      return false;
+    }
+    for (int k = 0; k < h.n; ++k) w[k] /= sum;
+    return true;
+  }
+
+  // Official weighting of the hits: out = sum_k w_k * vec_k, w_k = (1 / dist_k)^2 normalised.  false: no hit.
+  static bool weighted(const Hit& h, float* out) {
+    if (h.n == 0) return false;
+    float w[K];
+    if (!normalized_weights(h, w)) {
       std::memcpy(out, h.vec[0], sizeof(float) * D);
       return true;
     }
-    for (int k = 0; k < h.n; ++k) w[k] /= sum;
     for (int c = 0; c < D; c += 8) {
       __m256 acc = _mm256_mul_ps(_mm256_loadu_ps(h.vec[0] + c), _mm256_set1_ps(w[0]));
       for (int k = 1; k < h.n; ++k) acc = _mm256_add_ps(acc, _mm256_mul_ps(_mm256_loadu_ps(h.vec[k] + c), _mm256_set1_ps(w[k])));

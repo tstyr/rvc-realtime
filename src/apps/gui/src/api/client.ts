@@ -298,6 +298,10 @@ export class VcClient {
     return new WebSocket(this.socketUrl("/ws/replay"));
   }
 
+  openIndexExplorer(): WebSocket {
+    return new WebSocket(this.socketUrl("/ws/index-explorer"));
+  }
+
   private socketUrl(path: string, query = new URLSearchParams()): string {
     if (this.token) query.set("token", this.token);
     const suffix = query.size > 0 ? `?${query}` : "";

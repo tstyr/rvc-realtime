@@ -9,6 +9,7 @@ export interface DebugCapabilities {
   session_limit_ms: number;
   replay?: boolean;
   replay_f0?: boolean;
+  index_explorer?: boolean;
 }
 
 export interface ReplayOptions {

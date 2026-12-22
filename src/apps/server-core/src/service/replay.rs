@@ -1,5 +1,5 @@
 //! An offline stream built from a read-only snapshot of the selected model and settings.
-use super::{Desired, EngineKey, ServerCore};
+use super::{Desired, EngineKey, OfflineDebugLease, ServerCore};
 use crate::{
     ModelSettings, ServerCoreError, ServerCoreResult, SettingsView, SharedState,
     fetch::sha256_file, noise_gate::NoiseGate,
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::Ordering,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -65,14 +65,6 @@ pub struct ReplayResult {
     pub manifest: ReplayManifest,
     pub output: Vec<f32>,
     pub f0_trace: Option<ReplayF0Trace>,
-}
-
-struct ReplayLease<'a>(&'a AtomicBool);
-
-impl Drop for ReplayLease<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
 }
 
 fn conflict(message: &str) -> ServerCoreError {
@@ -174,7 +166,10 @@ impl ServerCore {
                 .try_lock()
                 .map_err(|_| conflict("a reset is active"))?;
             let mut desired = self.shared.desired.lock().unwrap();
-            if cancelled() || desired.running || self.shared.replay_active.load(Ordering::Acquire) {
+            if cancelled()
+                || desired.running
+                || self.shared.offline_debug_active.load(Ordering::Acquire)
+            {
                 return Err(conflict("stop live conversion and any other replay first"));
             }
             let mut snapshot = desired.clone();
@@ -198,8 +193,10 @@ impl ServerCore {
                 return Err(conflict("the shared models for replay are not ready"));
             }
             let key = EngineKey::for_model(&snapshot, &id);
-            self.shared.replay_active.store(true, Ordering::Release);
-            let lease = ReplayLease(&self.shared.replay_active);
+            self.shared
+                .offline_debug_active
+                .store(true, Ordering::Release);
+            let lease = OfflineDebugLease(&self.shared.offline_debug_active);
             // Free a cached live engine before allocating another GPU stream.
             desired.engine_epoch += 1;
             desired.generation += 1;

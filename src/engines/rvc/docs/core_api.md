@@ -135,6 +135,7 @@
 | `rvcn_stream_get_position(s, &pos)` | `engine.position()` | 入出力のサンプル数、保持量、入力と出力の対応 (6 節) |
 | `rvcn_stream_get_f0_snapshot(s, &snapshot)` | `engine.f0_snapshot(&mut snapshot)` | CPU / DirectML の直近推論の RMVPE 推定値と合成条件 |
 | `rvcn_stream_flush_step(s, &done)` | `engine.flush_step()` | 終端の補完を最大 1 チャンク進め、各チャンクの F0 を取得可能。C 側は処理後に入力 0 の呼び出しで出力を受け取る |
+| `rvcn_index_explorer_*` | `rvcn::IndexExplorer` | オフラインの INDEX 投影・近傍診断。専用ハンドルに対して順次呼び出し、点と検索結果をコピーで取得 |
 | `rvcn_stream_reset(s)` | `engine.reset()` | 過去の音声に依存する状態をすべて消す (設定は残る) |
 | `rvcn_stream_set_sample_rates(s, in, out)` | `engine.set_sample_rates(in, out)` | 入出力レートの変更 (0 / `None` = 既定)。状態を消す |
 | `rvcn_stream_set_pitch_shift(s, semitones)` | `engine.set_pitch_shift(st)` | 即時 |

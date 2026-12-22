@@ -319,6 +319,49 @@ typedef struct rvcn_index_info {
 } rvcn_index_info;
 RVCN_API int rvcn_probe_index(const char* index_path, rvcn_index_info* info);
 
+typedef struct rvcn_index_explorer rvcn_index_explorer;
+typedef struct rvcn_index_point {
+  uint64_t row;
+  int64_t id;
+  uint32_t list;
+  uint32_t list_size;
+  float position[3];
+  float centroid[3];
+} rvcn_index_point;
+typedef struct rvcn_index_view {
+  rvcn_index_info index;
+  uint32_t point_count;
+  uint32_t max_list;
+  uint32_t populated_lists;
+  uint32_t dimension;
+  uint32_t neighbors;
+  uint32_t seed;
+  double load_ms;
+  double projection_ms;
+  float explained[3];
+} rvcn_index_view;
+typedef struct rvcn_index_neighbor {
+  rvcn_index_point point;
+  float distance_squared;
+  float weight;
+} rvcn_index_neighbor;
+typedef struct rvcn_index_selection {
+  rvcn_index_point query;
+  rvcn_index_neighbor hits[8];
+  uint32_t hit_count;
+  float weighted[3];
+  double search_ms;
+} rvcn_index_selection;
+/* A separate read-only index and scratch, for offline diagnostics. Sample limit 4096; file limit 384 MiB.
+ * Calls on a single explorer must not overlap. Output arguments contain copies. Row is the physical slot,
+ * distinct from the stored vector ID. Selection of a row uses that exact vector as a diagnostic query. */
+RVCN_API int rvcn_index_explorer_create(const char* path, uint32_t samples, uint32_t seed, rvcn_index_explorer** out);
+RVCN_API void rvcn_index_explorer_destroy(rvcn_index_explorer* explorer);
+RVCN_API int rvcn_index_explorer_view(const rvcn_index_explorer* explorer, rvcn_index_view* view,
+                                     rvcn_index_point* points, uint32_t capacity);
+RVCN_API int rvcn_index_explorer_select(rvcn_index_explorer* explorer, uint64_t row, uint8_t use_centroid,
+                                       rvcn_index_selection* selection);
+
 /* Reads the configuration of a voice model without building anything (for model listings / import checks).
  * Fails with the same messages as rvcn_stream_create for unsupported files (v1, unknown layout, not an RVC model). */
 typedef struct rvcn_model_info {

@@ -39,6 +39,7 @@ use std::{
 
 mod replay;
 pub use replay::{MAX_REPLAY_SECONDS, ReplayF0Trace, ReplayOptions, ReplayProgress, ReplayResult};
+mod index_explorer;
 
 const DEVICE_RING_FRAMES: usize = (192_000usize * 2).next_power_of_two();
 
@@ -386,6 +387,14 @@ struct PendingSave {
 /// 変更から書き込みまでの待ち時間。この間の変更は 1 回の書き込みにまとまる。
 const SAVE_DELAY: Duration = Duration::from_millis(300);
 
+struct OfflineDebugLease<'a>(&'a AtomicBool);
+
+impl Drop for OfflineDebugLease<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 struct Shared {
     opts: ServerCoreOptions,
     store: ModelStore,
@@ -395,7 +404,7 @@ struct Shared {
     status: Mutex<Status>,
     debug_performance: Arc<AtomicUsize>,
     debug_pitch: Arc<PitchCapture>,
-    replay_active: AtomicBool,
+    offline_debug_active: AtomicBool,
     /// 変換スレッドが反映し終えた世代。
     applied: Mutex<u64>,
     applied_cv: Condvar,
@@ -960,7 +969,7 @@ impl ServerCore {
             status: Mutex::new(status),
             debug_performance: Arc::new(AtomicUsize::new(0)),
             debug_pitch: Arc::new(PitchCapture::default()),
-            replay_active: AtomicBool::new(false),
+            offline_debug_active: AtomicBool::new(false),
             applied: Mutex::new(0),
             applied_cv: Condvar::new(),
             shutdown: AtomicBool::new(false),
@@ -1660,10 +1669,10 @@ impl ServerCore {
         }
         // 同時に 2 つ走らせない
         let _one = self.shared.reset_lock.lock().unwrap();
-        if self.shared.replay_active.load(Ordering::Acquire) {
+        if self.shared.offline_debug_active.load(Ordering::Acquire) {
             return Err(ServerCoreError::new(
                 "conflict",
-                "an offline replay is active",
+                "an offline debug session is active",
             ));
         }
         let names: Vec<&str> = targets.iter().map(|t| t.name()).collect();
@@ -1820,10 +1829,10 @@ impl ServerCore {
             ));
         }
         self.change(|d| {
-            if self.shared.replay_active.load(Ordering::Acquire) {
+            if self.shared.offline_debug_active.load(Ordering::Acquire) {
                 return Err(ServerCoreError::new(
                     "conflict",
-                    "an offline replay is active",
+                    "an offline debug session is active",
                 ));
             }
             if d.model.is_none() {
