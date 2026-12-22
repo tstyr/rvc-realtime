@@ -58,7 +58,7 @@ impl DiagnosticLane {
             self.envelope[bin] = peak;
         }
         self.samples = if request & LIVE_SPECTRUM != 0 {
-            (rate as usize / 40).min(input.len()).min(MAX_PCM)
+            ((rate as usize + 20) / 40).min(input.len()).min(MAX_PCM)
         } else {
             0
         };

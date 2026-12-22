@@ -188,6 +188,8 @@ pub struct DebugTimings {
     pub index_ms: Option<f64>,
     pub resample_ms: Option<f64>,
     pub deadline_misses: u64,
+    pub input_dropped_ms: Option<f64>,
+    pub stream_dropped_ms: Option<f64>,
     pub stages: Option<DebugStages>,
 }
 

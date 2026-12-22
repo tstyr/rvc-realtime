@@ -249,7 +249,7 @@ async fn run(mut socket: WebSocket, app: App) {
                         identity.as_ref().is_some_and(|(id, revision)| id == &r.model_id && *revision == r.revision)
                     }).cloned()
                 } else { None };
-                if let Some(index) = &cached && index_sent.as_deref() != Some(&index.sha256) {
+                if let Some(index) = &cached && index_sent.as_deref() != Some(index.sha256.as_str()) {
                     if !send_json(&mut socket,json!({"type":"index_view","version":1,"epoch":epoch,"block":0,"elapsed_ms":elapsed,"index":&**index})).await { break; }
                     index_sent = Some(index.sha256.clone());
                 }

@@ -12,6 +12,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::{io::Read, sync::OnceLock};
+mod workspace;
 
 #[derive(Clone, serde::Serialize)]
 struct Endpoint {
@@ -21,8 +22,14 @@ struct Endpoint {
 
 /// 画面に、サーバの場所とトークンを渡す。
 #[tauri::command]
-fn server_endpoint(state: tauri::State<'_, Endpoint>) -> Endpoint {
-    state.inner().clone()
+fn server_endpoint(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Endpoint>,
+) -> Result<Endpoint, String> {
+    if window.label() != "main" {
+        return Err("the endpoint belongs to the main window".into());
+    }
+    Ok(state.inner().clone())
 }
 
 /// 外部リンク (ヘッダの GitHub / 支援する、利用規約、ライセンスの URL) を、OS の既定のブラウザで開く。
@@ -157,7 +164,21 @@ fn main() {
             url: String::new(),
             token: None,
         }))
-        .invoke_handler(tauri::generate_handler![server_endpoint, open_external])
+        .manage(workspace::Opening::default())
+        .invoke_handler(tauri::generate_handler![
+            server_endpoint,
+            open_external,
+            workspace::open_module,
+            workspace::close_module,
+            workspace::module_windows,
+            workspace::configure_module,
+        ])
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
+        })
         .setup(move |app| {
             // macOS の .app は Dock に出ない設定 (LSUIElement) で配る (サーバのプロセスが Dock に出ないように)。
             // ウィンドウのプロセスだけ、ふつうのアプリとして Dock に出す

@@ -15,6 +15,7 @@ export interface DebugCapabilities {
   replay_processed_wave?: boolean;
   replay_window?: boolean;
   live_waves?: boolean;
+  live_workspace?: { version: number; modules: string[] };
   replay_layers?: Partial<Record<"cpu" | "directml", number[]>>;
 }
 
@@ -121,6 +122,7 @@ export interface DebugContext {
   settings: Settings;
   index_revision: number | null;
   stream_generation: number;
+  first_block?: number;
   input: InputKind;
   output: OutputKind;
 }
@@ -135,6 +137,8 @@ export interface DebugTimings {
   index_ms: number | null;
   resample_ms: number | null;
   deadline_misses: number;
+  input_dropped_ms?: number | null;
+  stream_dropped_ms?: number | null;
   stages?: {
     noise_gate_ms: number | null;
     hubert_ms: number | null;

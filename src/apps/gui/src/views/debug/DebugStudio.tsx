@@ -8,14 +8,16 @@ import { debugText } from "./strings";
 import { Timeline } from "./Timeline";
 import { useCapture } from "./useCapture";
 import type { AnalysisMode } from "./acoustics/protocol";
+import { nativeAvailable } from "./live/bridge";
 
 const channels: DebugChannel[] = ["performance", "buffers", "pitch"];
 const AcousticPanel = lazy(() => import("./acoustics/AcousticsPanel"));
 const AlignedPitchPanel = lazy(() => import("./acoustics/AlignedPitchPanel"));
 const ReplayPanel = lazy(() => import("./replay/ReplayPanel"));
 const IndexExplorer = lazy(() => import("./index/IndexExplorer"));
+const LiveLauncher = lazy(() => import("./live/Launcher"));
 
-function Measurements({ sample, chunkMs }: { sample: DebugSample; chunkMs: number }) {
+export function Measurements({ sample, chunkMs }: { sample: DebugSample; chunkMs: number }) {
   const t = debugText(useStore((s) => s.lang));
   const metrics = sample.snapshot;
   if (metrics.channel === "pitch") return null;
@@ -70,7 +72,7 @@ function Measurements({ sample, chunkMs }: { sample: DebugSample; chunkMs: numbe
   );
 }
 
-function CaptureEvents({ samples }: { samples: DebugSample[] }) {
+export function CaptureEvents({ samples }: { samples: DebugSample[] }) {
   const t = debugText(useStore((s) => s.lang));
   const events: { time: number; label: string; delta: number; unit: string }[] = [];
   for (let i = 1; i < samples.length; i++) {
@@ -92,6 +94,12 @@ function CaptureEvents({ samples }: { samples: DebugSample[] }) {
     } else if (current.channel === "buffers" && previous.channel === "buffers") {
       event(previous.queues.input_dropped_ms, current.queues.input_dropped_ms, t.deviceInputDrop, " ms");
       event(previous.queues.stream_dropped_ms, current.queues.stream_dropped_ms, t.streamInputDrop, " ms");
+      event(
+        previous.queues.device_input_overruns,
+        current.queues.device_input_overruns,
+        t.deviceInputOverruns,
+      );
+      event(previous.queues.monitor_overruns, current.queues.monitor_overruns, t.monitorOverruns);
       event(
         previous.queues.device_output_underruns,
         current.queues.device_output_underruns,
@@ -242,6 +250,7 @@ export default function DebugStudio({ onClose }: { onClose: () => void }) {
   const [channel, setChannel] = useState<
     DebugChannel | AnalysisMode | "alignedPitch" | "replay" | "indexExplorer" | null
   >(null);
+  const [live, setLive] = useState(false);
 
   useEffect(() => {
     let closed = false;
@@ -259,8 +268,13 @@ export default function DebugStudio({ onClose }: { onClose: () => void }) {
   }, []);
 
   return (
-    <Dialog title={channel ? t[channel] : t.title} onClose={onClose} wide>
-      {channel === "indexExplorer" ? (
+    <Dialog title={live ? "Live Debug Workspace" : channel ? t[channel] : t.title} onClose={onClose} wide>
+      {live ? (
+        <Suspense fallback={<p role="status">{t.loading}</p>}>
+          <button onClick={() => setLive(false)}>{t.back}</button>
+          <LiveLauncher />
+        </Suspense>
+      ) : channel === "indexExplorer" ? (
         <Suspense fallback={<p role="status">{t.loading}</p>}>
           <IndexExplorer onBack={() => setChannel(null)} />
         </Suspense>
@@ -292,6 +306,11 @@ export default function DebugStudio({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           <div className="row">
+            {nativeAvailable && capabilities?.live_workspace?.version === 1 && (
+              <button onClick={() => setLive(true)} data-testid="debug-live-workspace">
+                Live Debug Workspace
+              </button>
+            )}
             {channels
               .filter((item) => capabilities?.channels.includes(item))
               .map((item) => (

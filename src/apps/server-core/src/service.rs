@@ -2023,6 +2023,11 @@ impl ServerCore {
                     resample_ms: (!context.settings.global.passthrough)
                         .then_some(perf.resample_ms_last),
                     deadline_misses: perf.deadline_misses,
+                    input_dropped_ms: device_input.then_some(perf.input_dropped_ms),
+                    stream_dropped_ms: port
+                        .as_ref()
+                        .filter(|_| context.input == InputKind::Ws)
+                        .map(|port| port.dropped_ms),
                     stages: status
                         .debug_stages
                         .filter(|_| perf.blocks > context.first_block),
