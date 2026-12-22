@@ -200,28 +200,23 @@ extern "C" int rvcn_directml_create(const rvcn_backend_params* p, rvcn_backend_i
     const double t_graph = dml::qpc_ms();
     double ms_emit[3] = {0, 0, 0};  // IR -> DirectML operators, per graph (g, g_h, g_c)
     double ms_emit_consts[3] = {0, 0, 0};
-    if (!with_index || sp.has_f0) {
+    const auto make_runner = [&](dml::Graph& graph, int slot) {
       const double t = dml::qpc_ms();
-      dml::Emitted em(b->dev->dml, sp.g, false);
-      ms_emit[0] = dml::qpc_ms() - t;
-      ms_emit_consts[0] = em.ms_consts;
-      b->runner = std::make_unique<dml::Runner>(*b->dev, em);
+      dml::Emitted emitted(b->dev->dml, graph, false);
+      ms_emit[slot] = dml::qpc_ms() - t;
+      ms_emit_consts[slot] = emitted.ms_consts;
+      // The emitted descriptors and weights own what the runner needs. Reclaim
+      // this graph's duplicates before starting the D3D12 allocations.
+      std::vector<float>().swap(graph.cdata);
+      std::vector<dml::Node>().swap(graph.nodes);
+      return std::make_unique<dml::Runner>(*b->dev, emitted);
+    };
+    if (!with_index || sp.has_f0) {
+      b->runner = make_runner(sp.g, 0);
     }
     if (with_index) {
-      {
-        const double t = dml::qpc_ms();
-        dml::Emitted em(b->dev->dml, sp.g_h, false);
-        ms_emit[1] = dml::qpc_ms() - t;
-      ms_emit_consts[1] = em.ms_consts;
-        b->runner_h = std::make_unique<dml::Runner>(*b->dev, em);
-      }
-      {
-        const double t = dml::qpc_ms();
-        dml::Emitted em(b->dev->dml, sp.g_c, false);
-        ms_emit[2] = dml::qpc_ms() - t;
-      ms_emit_consts[2] = em.ms_consts;
-        b->runner_c = std::make_unique<dml::Runner>(*b->dev, em);
-      }
+      b->runner_h = make_runner(sp.g_h, 1);
+      b->runner_c = make_runner(sp.g_c, 2);
       out->index_loaded = 1;
       out->index_vectors = int64_t(index->ntotal);
       out->index_lists = int64_t(index->nlist);
