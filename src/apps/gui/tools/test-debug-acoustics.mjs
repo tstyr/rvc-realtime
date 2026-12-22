@@ -9,6 +9,47 @@ import {
 } from "../src/views/debug/acoustics/alignment.ts";
 import { pitchTrack, spectrogram, waveformLevels } from "../src/views/debug/acoustics/analysis.ts";
 import { decodeWave, downsample } from "../src/views/debug/acoustics/wav.ts";
+import { estimateVibrato, vibratoSpan } from "../src/views/debug/acoustics/vibrato.ts";
+
+function vibratoPitch(base, hz, depth, phase = 0) {
+  return Float32Array.from({ length: 210 }, (_, i) => {
+    const modulation = 0.5 * depth * Math.sin((2 * Math.PI * hz * i) / 100 + phase);
+    return base * 2 ** ((i * 0.45 + modulation) / 1200);
+  });
+}
+
+test("compares vibrato in the same voiced interval despite pitch and linear drift", () => {
+  const input = vibratoPitch(185, 5.4, 90);
+  const output = vibratoPitch(370, 6.2, 138, 1);
+  output.fill(0, 0, 40);
+  input.fill(NaN, 151);
+  const span = vibratoSpan(input, output, 90, 10);
+  assert.deepEqual(span, [40, 151]);
+  for (const [values, hz, depth] of [
+    [input, 5.4, 90],
+    [output, 6.2, 138],
+  ]) {
+    const measured = estimateVibrato(values.subarray(...span), 10);
+    assert.equal(measured.hz, hz);
+    assert(Math.abs(measured.depth - depth) < 0.02);
+    assert(Math.abs(measured.periodMs - 1000 / hz) < 0.1);
+    assert(measured.fit > 0.999);
+  }
+});
+
+test("does not estimate vibrato from silence, short gaps, weak or nonperiodic modulation", () => {
+  const glide = vibratoPitch(185, 5, 0);
+  assert.equal(estimateVibrato(glide, 10), null);
+  assert.equal(estimateVibrato(vibratoPitch(185, 5, 10), 10), null);
+  assert.equal(estimateVibrato(vibratoPitch(185, 2.6, 100), 10), null);
+  assert.equal(estimateVibrato(vibratoPitch(185, 9.4, 100), 10), null);
+  const changing = vibratoPitch(185, 5, 80);
+  changing.set(vibratoPitch(185, 8, 80).subarray(0, 105), 105);
+  assert.equal(estimateVibrato(changing, 10), null);
+  const broken = Float32Array.from(glide, (f0, i) => (i % 60 < 55 ? f0 : 0));
+  assert.equal(vibratoSpan(glide, broken, 105, 10), null);
+  assert.equal(estimateVibrato(broken, 10), null);
+});
 
 function tone(rate, hz, seconds, amplitude = 1) {
   return {

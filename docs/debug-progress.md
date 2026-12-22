@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | 0 | 既存の互換性・診断・音声経路修正を統合 | [PR #10](https://github.com/tstyr/rvc-realtime/pull/10) の CPU CI・Windows ZIP とローカル GUI 検査が成功 |
 | 1 | デバッグメニュー、能力の取得、採取と解除 | [PR #11](https://github.com/tstyr/rvc-realtime/pull/11) の [CPU CI](https://github.com/tstyr/rvc-realtime/actions/runs/50817178552)・[Windows build](https://github.com/tstyr/rvc-realtime/actions/runs/50817178345) が成功 |
-| 2 | 推論速度、音声バッファ、F0 比較 | [PR #12](https://github.com/tstyr/rvc-realtime/pull/12) で処理時間・キューの時系列と段別時間を実装。[PR #14](https://github.com/tstyr/rvc-realtime/pull/14) で CPU / DirectML の実推論 F0 採取とエクスポートを追加。[PR #15](https://github.com/tstyr/rvc-realtime/pull/15) で同一変換の WAV と保存済み F0 の照合を実装。ライブ波形の同時採取とビブラート比較は未対応 |
+| 2 | 推論速度、音声バッファ、F0 比較 | [PR #12](https://github.com/tstyr/rvc-realtime/pull/12) で処理時間・キューの時系列と段別時間を実装。[PR #14](https://github.com/tstyr/rvc-realtime/pull/14) で CPU / DirectML の実推論 F0 採取、[PR #15](https://github.com/tstyr/rvc-realtime/pull/15) で WAV との照合を追加。[PR #30](https://github.com/tstyr/rvc-realtime/pull/30) でビブラートの周期・深さ・欠測の表示を追加。ライブ波形の同時採取は未対応 |
 | 3 | スペクトログラム、フォルマント追跡、リプレイ | [PR #13](https://github.com/tstyr/rvc-realtime/pull/13) の WAV 分析と [PR #16](https://github.com/tstyr/rvc-realtime/pull/16) の CPU／DirectML 再変換。再変換の入出力と HuBERT 入力をそろえて比較する経路を追加 |
 | 4 | INDEX Explorer | [PR #18](https://github.com/tstyr/rvc-realtime/pull/18)。登録済み INDEX の PCA、点／重心の実次元近傍検索、混合・保護の試算を実装。Windows で描画、検索距離、正規化重み、JSON 保存を確認 |
 | 5 | HuBERT 特徴量、モデル間比較、実験管理 | [PR #19](https://github.com/tstyr/rvc-realtime/pull/19) の試行モデル、実特徴、INDEX ヒット、メタデータ履歴。[PR #23](https://github.com/tstyr/rvc-realtime/pull/23) の録音、共通 PCA、距離分布比較。DirectML の INDEX なし融合グラフからの特徴取得と、複数話者の体系的な評価は範囲外 |
@@ -57,7 +57,7 @@ CPU と DirectML で、補間前の RMVPE 推定と合成に実際に渡した�
 
 合成波形で正負の遅れ、音量・周波数・レートの違い、推定不能な一定音と周期波形をテストしました。Windows のブラウザで 230 ms の既知の遅れを検出し、4 系列の表示、時間カーソルからの A/B 再生、手動同期、不正 JSON の処理を確認しました。RX 7600 の DirectML で合成音を実変換し、収集した F0 と入出力 WAV も照合しました。CI の結果は [PR #15 の検証欄](https://github.com/tstyr/rvc-realtime/pull/15) に記録します。
 
-ビブラート比較と実発話での同期精度は未確認です。
+ビブラート比較を追加し、既知の周期と深さを持つ合成 F0 で、音程差・直線的な傾き・無声・欠測・周期の変化を検証しました。実発話での同期精度と実際の歌声による評価は未確認です。CI と配布物の検証は [PR #30](https://github.com/tstyr/rvc-realtime/pull/30) を参照してください。
 
 ## オフライン再変換
 

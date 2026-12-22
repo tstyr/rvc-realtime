@@ -31,8 +31,8 @@ worker.onmessage = async ({ data }: MessageEvent<PitchPairRequest>) => {
       throw new Error("Replay WAV and F0 trace lengths or rates differ");
     }
     const rate = Math.min(12_000, input.rate, output.rate);
-    const before = pitchTrack(downsample(input, rate), false);
-    const after = pitchTrack(downsample(output, rate), false);
+    const before = pitchTrack(downsample(input, rate), false, data.profile);
+    const after = pitchTrack(downsample(output, rate), false, data.profile);
     const reply: PitchPairReply = {
       result: {
         input: before,
