@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import type { DebugCapabilities, DebugChannel, DebugRingOccupancy, DebugSample } from "../../api/debug";
 import { Dialog } from "../../components/Dialog";
 import { client, useStore } from "../../store";
@@ -6,8 +6,10 @@ import { saveCapture } from "./export";
 import { debugText } from "./strings";
 import { Timeline } from "./Timeline";
 import { useCapture } from "./useCapture";
+import type { AnalysisMode } from "./acoustics/protocol";
 
 const channels: DebugChannel[] = ["performance", "buffers"];
+const AcousticPanel = lazy(() => import("./acoustics/AcousticsPanel"));
 
 function Measurements({ sample, chunkMs }: { sample: DebugSample; chunkMs: number }) {
   const t = debugText(useStore((s) => s.lang));
@@ -163,7 +165,7 @@ function CapturePanel({ channel, onBack }: { channel: DebugChannel; onBack: () =
         <p className="muted">{t.waiting}</p>
       ) : null}
       {context ? (
-        <dl className="debug-values">
+        <dl className="debug-values debug-summary">
           <div>
             <dt>{t.backend}</dt>
             <dd>{context.engine.description}</dd>
@@ -186,6 +188,7 @@ function CapturePanel({ channel, onBack }: { channel: DebugChannel; onBack: () =
           </div>
         </dl>
       ) : null}
+      <Timeline samples={samples} />
       {sample ? <Measurements sample={sample} chunkMs={chunkMs} /> : null}
       {capturing && context && browser && channel === "buffers" ? (
         <dl className="debug-values">
@@ -203,7 +206,6 @@ function CapturePanel({ channel, onBack }: { channel: DebugChannel; onBack: () =
           </div>
         </dl>
       ) : null}
-      <Timeline samples={samples} />
       <CaptureEvents samples={samples} />
     </>
   );
@@ -212,7 +214,7 @@ function CapturePanel({ channel, onBack }: { channel: DebugChannel; onBack: () =
 export default function DebugStudio({ onClose }: { onClose: () => void }) {
   const t = debugText(useStore((s) => s.lang));
   const [capabilities, setCapabilities] = useState<DebugCapabilities | null | undefined>(undefined);
-  const [channel, setChannel] = useState<DebugChannel | null>(null);
+  const [channel, setChannel] = useState<DebugChannel | AnalysisMode | null>(null);
 
   useEffect(() => {
     let closed = false;
@@ -231,20 +233,31 @@ export default function DebugStudio({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog title={channel ? t[channel] : t.title} onClose={onClose} wide>
-      {channel ? (
+      {channel === "spectrogram" || channel === "formants" ? (
+        <Suspense fallback={<p role="status">{t.loading}</p>}>
+          <AcousticPanel key={channel} mode={channel} onBack={() => setChannel(null)} />
+        </Suspense>
+      ) : channel ? (
         <CapturePanel key={channel} channel={channel} onBack={() => setChannel(null)} />
-      ) : capabilities ? (
-        <div className="row">
-          {channels
-            .filter((item) => capabilities.channels.includes(item))
-            .map((item) => (
-              <button key={item} onClick={() => setChannel(item)} data-testid={`debug-${item}`}>
-                {t[item]}
-              </button>
-            ))}
-        </div>
       ) : (
-        <p role="status">{capabilities === null ? t.unavailable : t.loading}</p>
+        <>
+          <div className="row">
+            {channels
+              .filter((item) => capabilities?.channels.includes(item))
+              .map((item) => (
+                <button key={item} onClick={() => setChannel(item)} data-testid={`debug-${item}`}>
+                  {t[item]}
+                </button>
+              ))}
+            <button onClick={() => setChannel("spectrogram")} data-testid="debug-spectrogram">
+              {t.spectrogram}
+            </button>
+            <button onClick={() => setChannel("formants")} data-testid="debug-formants">
+              {t.formants}
+            </button>
+          </div>
+          {!capabilities ? <p role="status">{capabilities === null ? t.unavailable : t.loading}</p> : null}
+        </>
       )}
     </Dialog>
   );

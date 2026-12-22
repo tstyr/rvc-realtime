@@ -4,8 +4,8 @@
 | --- | --- | --- |
 | 0 | 既存の互換性・診断・音声経路修正を統合 | [PR #10](https://github.com/tstyr/rvc-realtime/pull/10) の CPU CI・Windows ZIP とローカル GUI 検査が成功 |
 | 1 | デバッグメニュー、能力の取得、採取と解除 | [PR #11](https://github.com/tstyr/rvc-realtime/pull/11) の [CPU CI](https://github.com/tstyr/rvc-realtime/actions/runs/50817178552)・[Windows build](https://github.com/tstyr/rvc-realtime/actions/runs/50817178345) が成功 |
-| 2 | 推論速度、音声バッファ、F0 比較 | 処理時間・キューの時系列、段別時間、CSV・JSON を実装。F0 採取・比較は未対応 |
-| 3 | スペクトログラム、フォルマント追跡、リプレイ | 未着手 |
+| 2 | 推論速度、音声バッファ、F0 比較 | [PR #12](https://github.com/tstyr/rvc-realtime/pull/12) の CPU CI・Windows build が成功。処理時間・キューの時系列、段別時間、CSV・JSON を実装。実推論中の F0 採取は未対応 |
+| 3 | スペクトログラム、フォルマント追跡、リプレイ | [PR #13](https://github.com/tstyr/rvc-realtime/pull/13) でローカル WAV の解析と A/B 再生を実装。録音と同一パイプラインでの再変換は未対応 |
 | 4 | INDEX Explorer | 未着手 |
 | 5 | HuBERT 特徴量、モデル間比較、実験管理 | 未着手 |
 | 6 | 手動フォルマント前処理 | 未着手 |
@@ -28,3 +28,15 @@
 過去の測定は [RX 7600 の短時間試験](../benchmarks/rx7600-smoke.md) にコミットと条件を区別して記録しています。統合版の測定は [計測手順](performance.md) に従います。[CPU CI](https://github.com/tstyr/rvc-realtime/actions/runs/50815892669) では合成チェックポイントとリサンプラを検証し、[Windows build](https://github.com/tstyr/rvc-realtime/actions/runs/50815892514) では ZIP を生成しました。
 
 統合版 `08bba34` の Windows ZIP を、RX 7600 の DirectML、48 kHz の合成入力、420 ms チャンク、410 ms コンテキスト、INDEX 有効で確認しました。30 秒のウォームアップ後、120 秒に 286 ブロックを処理し、期限超過・入力破棄は 0 件でした。終了時の直近 361 ブロックの P50 は 35.45 ms、P95 は 37.33 ms、P99 は 40.33 ms でした。出力の長さ、有限値、ノイズゲートと停止中の空キューを確認しました。物理マイクからスピーカーまでの遅延や、他のチャンク設定と詳細な音質はこの試験の範囲外です。
+
+Windows の共有 WASAPI 出力を、既存の出力デバイスに 48 kHz・2 チャンネルで開けることも別に確認しました。音声は送信していません。
+
+## デバッグ採取の実機確認
+
+`8f6a67b` の Windows ZIP を同条件で試し、120 秒に 286 ブロックを処理しました。採取中の P50 は 35.27 ms、P95 は 37.45 ms、P99 は 45.88 ms で、期限超過と入力破棄は 0 件でした。プロファイラーからバッファ採取への切り替え、変換停止による採取終了、別の採取の拒否を確認しました。各条件は単回の測定で、差の再現性やゲームと同時に動作させた場合は未確認です。
+
+## 時系列とオフライン分析の検証
+
+`025bfc7` の Windows 向けテストでは server-core の 37 件と HTTP / WebSocket テストハーネスの 7 件が成功しました。ハーネスで追加モデルを必要とするケースは資産を指定せず、モデルを使う試験はループバックの合成音声による別試験で確認しました。GUI からの採取開始・終了、実測値の時系列、CSV と JSON の保存を確認しました。
+
+WAV のパーサー、STFT のピークと dBFS、ダウンサンプリング、F0、LPC を合成データで検証しました。ブラウザで合成 WAV のスペクトログラムが描画され、181 Hz の入力を 181 Hz と表示することを確認しました。F1〜F3 の実発話での推定精度と、再生時の聴感は未検証です。

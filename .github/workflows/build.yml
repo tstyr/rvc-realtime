@@ -48,6 +48,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+      - name: Check offline audio analysis with synthetic inputs
+        run: node --test src/apps/gui/tools/test-debug-acoustics.mjs
       - name: ビルド
         run: bash tools/package/package_windows.sh
       - uses: actions/upload-artifact@v7

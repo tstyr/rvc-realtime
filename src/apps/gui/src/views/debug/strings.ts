@@ -47,6 +47,26 @@ const en = {
   saveCsv: "Save CSV",
   saveJson: "Save JSON",
   observedChanges: "Observed discontinuities",
+  spectrogram: "Spectrogram comparison",
+  formants: "Formant and F0 tracking",
+  raw: "Input WAV",
+  processed: "Preprocessed WAV",
+  output: "Output WAV",
+  analyzeWav: "Analyze selected WAVs",
+  analyzing: "Analyzing WAVs locally…",
+  wavLimits: "Select mono or stereo PCM or float WAVs, up to 30 seconds and 24 MiB each.",
+  invalidWave: "The selected WAV could not be analyzed. Check the encoding, length, and file size.",
+  analysisTimeout: "WAV analysis reached its time limit.",
+  stopForAnalysis: "Stop live conversion to start offline analysis.",
+  spectrumScale:
+    "25 ms Hann window, 10 ms hop, shared frequency band and −90 to −10 dBFS scale. Files start at their own time zero.",
+  formantLimits:
+    "F0 uses normalized difference. F1–F3 are LPC estimates for voiced intervals. Files are shown at their own time zero.",
+  logFrequency: "Log frequency",
+  levelMatch: "Match playback levels",
+  playAudio: "Play WAV",
+  pauseAudio: "Pause WAV",
+  clipping: "Clipped frames",
   none: "N/A",
 };
 
@@ -99,6 +119,26 @@ const ja: typeof en = {
   saveCsv: "CSV 保存",
   saveJson: "JSON 保存",
   observedChanges: "採取中に確認した音切れ・入力破棄",
+  spectrogram: "スペクトログラム比較",
+  formants: "フォルマントと F0 の追跡",
+  raw: "入力 WAV",
+  processed: "前処理後 WAV",
+  output: "変換出力 WAV",
+  analyzeWav: "選択した WAV を解析",
+  analyzing: "ローカルで WAV を解析しています…",
+  wavLimits: "モノラルまたはステレオの PCM／浮動小数 WAV を選べます。各ファイルは 30 秒、24 MiB までです。",
+  invalidWave: "選択した WAV を解析できませんでした。エンコード、長さ、ファイルサイズを確認してください。",
+  analysisTimeout: "WAV 解析が制限時間に達しました。",
+  stopForAnalysis: "オフライン解析を始めるには変換を停止してください。",
+  spectrumScale:
+    "Hann 窓 25 ms、ホップ 10 ms、共通の帯域と −90〜−10 dBFS。各ファイルの先頭を 0 秒として表示します。",
+  formantLimits:
+    "F0 は正規化差分による推定です。F1〜F3 は有声区間の LPC 推定値です。各ファイルの先頭を 0 秒として表示します。",
+  logFrequency: "対数周波数",
+  levelMatch: "再生音量をそろえる",
+  playAudio: "WAV を再生",
+  pauseAudio: "WAV を一時停止",
+  clipping: "クリップしたフレーム",
   none: "取得不可",
 };
 

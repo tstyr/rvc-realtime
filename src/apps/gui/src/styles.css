@@ -484,12 +484,40 @@ progress {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+.debug-summary > :first-child {
+  grid-column: 1 / -1;
+}
 .debug-plot {
   width: 100%;
   height: 150px;
   background: var(--app-surface);
   border: 1px solid var(--app-outline);
   border-radius: 8px;
+}
+.debug-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.debug-file > span {
+  min-width: 10em;
+}
+.debug-file > input {
+  max-width: 100%;
+}
+.debug-plot-frame {
+  position: relative;
+}
+.debug-plot-cursor {
+  position: absolute;
+  top: 12px;
+  bottom: 24px;
+  border-left: 1px dashed var(--app-foreground);
+  pointer-events: none;
+}
+.debug-plot-frame[data-spectrum="true"] .debug-plot-cursor {
+  border-color: white;
 }
 .debug-legend,
 .debug-events {
