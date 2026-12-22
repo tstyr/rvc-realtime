@@ -3,17 +3,19 @@ import type { DebugCapabilities, DebugChannel, DebugRingOccupancy, DebugSample }
 import { Dialog } from "../../components/Dialog";
 import { client, useStore } from "../../store";
 import { saveCapture } from "./export";
+import { PitchComparison } from "./PitchComparison";
 import { debugText } from "./strings";
 import { Timeline } from "./Timeline";
 import { useCapture } from "./useCapture";
 import type { AnalysisMode } from "./acoustics/protocol";
 
-const channels: DebugChannel[] = ["performance", "buffers"];
+const channels: DebugChannel[] = ["performance", "buffers", "pitch"];
 const AcousticPanel = lazy(() => import("./acoustics/AcousticsPanel"));
 
 function Measurements({ sample, chunkMs }: { sample: DebugSample; chunkMs: number }) {
   const t = debugText(useStore((s) => s.lang));
   const metrics = sample.snapshot;
+  if (metrics.channel === "pitch") return null;
   const time = (ms: number | null) => (ms === null ? t.none : `${ms.toFixed(2)} ms`);
   const count = (n: number | null) => n?.toLocaleString() ?? t.none;
   const occupancy = (ring: DebugRingOccupancy | null | undefined) =>
@@ -118,11 +120,17 @@ function CapturePanel({ channel, onBack }: { channel: DebugChannel; onBack: () =
   const t = debugText(useStore((s) => s.lang));
   const connected = useStore((s) => s.connected);
   const running = useStore((s) => s.status?.state === "running");
+  const engine = useStore((s) => s.status?.engine);
+  const passthrough = useStore((s) => s.settings?.global.passthrough);
   const browser = useStore((s) => (s.net.running ? s.net.stats : null));
   const { state, context, sample, history, start, stop, clear } = useCapture(channel, connected);
   const capturing = state === "active" || state === "connecting";
   const samples = history.values();
   const chunkMs = (context?.engine.chunk_sec ?? 0) * 1000;
+  const pitchUnavailable =
+    channel === "pitch" &&
+    running &&
+    (!engine?.has_f0 || (engine.backend !== "cpu" && engine.backend !== "directml") || passthrough);
   const reason = {
     idle: null,
     connecting: null,
@@ -141,7 +149,11 @@ function CapturePanel({ channel, onBack }: { channel: DebugChannel; onBack: () =
             {t.stop}
           </button>
         ) : (
-          <button onClick={start} disabled={!running || !connected} data-testid="debug-start">
+          <button
+            onClick={start}
+            disabled={!running || !connected || pitchUnavailable}
+            data-testid="debug-start"
+          >
             {t.start}
           </button>
         )}
@@ -155,14 +167,18 @@ function CapturePanel({ channel, onBack }: { channel: DebugChannel; onBack: () =
           </>
         ) : null}
       </div>
-      {reason ? (
+      {pitchUnavailable ? (
+        <p className="muted" role="status">
+          {t.pitchUnavailable}
+        </p>
+      ) : reason ? (
         <p className="notice" role="status">
           {reason}
         </p>
       ) : !running ? (
         <p className="muted">{t.startConversion}</p>
       ) : capturing && !sample ? (
-        <p className="muted">{t.waiting}</p>
+        <p className="muted">{channel === "pitch" ? t.pitchWaiting : t.waiting}</p>
       ) : null}
       {context ? (
         <dl className="debug-values debug-summary">
@@ -188,8 +204,15 @@ function CapturePanel({ channel, onBack }: { channel: DebugChannel; onBack: () =
           </div>
         </dl>
       ) : null}
-      <Timeline samples={samples} />
-      {sample ? <Measurements sample={sample} chunkMs={chunkMs} /> : null}
+      {channel === "pitch" ? (
+        <PitchComparison samples={samples} shift={context?.settings.model?.pitch_shift} />
+      ) : (
+        <>
+          <Timeline samples={samples} />
+          {sample ? <Measurements sample={sample} chunkMs={chunkMs} /> : null}
+          <CaptureEvents samples={samples} />
+        </>
+      )}
       {capturing && context && browser && channel === "buffers" ? (
         <dl className="debug-values">
           <div>
@@ -206,7 +229,6 @@ function CapturePanel({ channel, onBack }: { channel: DebugChannel; onBack: () =
           </div>
         </dl>
       ) : null}
-      <CaptureEvents samples={samples} />
     </>
   );
 }

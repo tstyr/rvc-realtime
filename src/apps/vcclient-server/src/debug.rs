@@ -11,7 +11,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use server_core::debug::{DebugChannel, DebugContext};
+use server_core::debug::{DebugChannel, DebugContext, DebugPitchProbe};
 use std::{
     net::SocketAddr,
     sync::{
@@ -63,7 +63,7 @@ pub(super) async fn capabilities(
     local_only(&app, peer)?;
     Ok(Json(json!({
         "schema_version": SCHEMA_VERSION,
-        "channels": [DebugChannel::Performance, DebugChannel::Buffers],
+        "channels": [DebugChannel::Performance, DebugChannel::Buffers, DebugChannel::Pitch],
         "sample_interval_ms": SAMPLE_INTERVAL.as_millis(),
         "session_limit_ms": SESSION_LIMIT.as_millis(),
     })))
@@ -95,13 +95,31 @@ pub(super) async fn capture(
             "start conversion before capturing".into(),
         )
     })?;
+    let pitch = if query.channel == DebugChannel::Pitch {
+        if !context.pitch_supported() {
+            return Err(ApiError(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported",
+                "F0 capture requires active CPU or DirectML conversion with an F0 model".into(),
+            ));
+        }
+        Some(app.server_core.debug_pitch_probe().ok_or_else(|| {
+            ApiError(
+                StatusCode::CONFLICT,
+                "conflict",
+                "an F0 capture is already open".into(),
+            )
+        })?)
+    } else {
+        None
+    };
     let id = app.debug.next_id.fetch_add(1, Ordering::Relaxed);
     Ok(upgrade
         .max_message_size(1024)
         .max_frame_size(1024)
         .on_upgrade(move |socket| async move {
             let _permit = permit;
-            run(socket, app, context, query.channel, id).await;
+            run(socket, app, context, query.channel, id, pitch).await;
         })
         .into_response())
 }
@@ -118,6 +136,7 @@ async fn run(
     context: DebugContext,
     channel: DebugChannel,
     id: u64,
+    pitch: Option<DebugPitchProbe>,
 ) {
     let _timing_probe = matches!(channel, DebugChannel::Performance)
         .then(|| app.server_core.debug_performance_probe());
@@ -142,10 +161,17 @@ async fn run(
         tokio::select! {
             _ = &mut timeout => break "session_limit",
             _ = interval.tick() => {
-                let Some(sample) = app.server_core.debug_snapshot(&context, channel) else {
+                let Some(sample) = app.server_core.debug_snapshot(&context, channel, pitch.as_ref()) else {
                     break "stream_changed";
                 };
-                let skipped = last_block.map_or(0, |prev| sample.block_id.saturating_sub(prev).saturating_sub(1));
+                if let Some(probe) = &pitch {
+                    probe.request();
+                    if last_block.is_some_and(|previous| sample.block_id <= previous) {
+                        continue;
+                    }
+                }
+                let skipped = last_block.filter(|&prev| prev != 0)
+                    .map_or(0, |prev| sample.block_id.saturating_sub(prev).saturating_sub(1));
                 last_block = Some(sample.block_id);
                 if !send(&mut socket, json!({
                     "type": "sample",

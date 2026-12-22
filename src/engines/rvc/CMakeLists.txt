@@ -60,6 +60,8 @@ target_link_libraries(rvcn_pth PRIVATE rvcn)
 # Sample-rate converter of the core API on its own (characteristics, call-pattern independence)
 add_executable(rvcn_resample tools/rvcn_resample.cpp)
 target_link_libraries(rvcn_resample PRIVATE rvcn)
+add_executable(rvcn_f0_snapshot_test tests/f0_snapshot.cpp)
+target_link_libraries(rvcn_f0_snapshot_test PRIVATE rvcn)
 
 # Feature index (faiss IVF Flat file): reader and search check
 add_executable(rvcn_index tools/rvcn_index.cpp)

@@ -26,6 +26,7 @@
 #include "rvcn/dml/dml_single.hpp"
 #include "rvcn/file_id.hpp"
 #include "rvcn/rvcn.h"
+#include "rvcn_f0_snapshot.hpp"
 
 namespace {
 using namespace rvcn;
@@ -108,6 +109,16 @@ void d_destroy(void* self) {
   }
 }
 }  // namespace
+
+void rvcn_directml_copy_f0(const void* self, int64_t window_start, rvcn_f0_snapshot& out) {
+  const auto& pipe = *static_cast<const DirectmlBackend*>(self)->sp;
+  // The pitch tail is already present in the output of both graph forms.
+  rvcn::debug::copy_f0_frames(out, window_start, pipe.opt.window_samples, pipe.f0_samples,
+                             pipe.f0_frames, pipe.T, pipe.opt.skip_head,
+                             pipe.opt.f0_mode == rvcn::F0Mode::Rolling, pipe.last_pitchf(),
+                             [&](int i) { return pipe.last_f0_raw()[i]; },
+                             [&](int i) { return pipe.last_coarse()[i]; });
+}
 
 extern "C" int rvcn_directml_create(const rvcn_backend_params* p, rvcn_backend_instance* out, char* err, size_t errn) {
   if (!p || !out || p->struct_size != sizeof(rvcn_backend_params)) {

@@ -20,12 +20,14 @@
 #include "rvcn/resample.hpp"
 #include "rvcn/rvcn.h"
 #include "rvcn_internal.hpp"
+#include "rvcn_f0_snapshot.hpp"
 #if !defined(_WIN32)
 #include <dlfcn.h>
 #endif
 
 #ifdef RVCN_WITH_DIRECTML
 extern "C" int rvcn_directml_create(const rvcn_backend_params*, rvcn_backend_instance*, char*, size_t);
+void rvcn_directml_copy_f0(const void*, int64_t, rvcn_f0_snapshot&);
 #endif
 #ifdef RVCN_WITH_METAL
 extern "C" int rvcn_metal_create(const rvcn_backend_params*, rvcn_backend_instance*, char*, size_t);
@@ -278,6 +280,7 @@ struct rvcn_stream {
   int64_t in_total = 0, out_produced = 0, out_written = 0, chunks = 0, input_end_written = 0, input_end_converted = 0;
   double rs_in_acc = 0;  // input conversion time since the last chunk
   bool flushed = false;  // nothing accepted since the last flush
+  bool last_chunk_valid = false;
   ~rvcn_stream() {
     if (be.self && be.destroy) be.destroy(be.self);
   }
@@ -337,6 +340,7 @@ void clear_state(rvcn_stream* s) {
   s->in_total = s->out_produced = s->out_written = s->chunks = s->input_end_written = s->input_end_converted = 0;
   s->rs_in_acc = 0;
   s->flushed = false;
+  s->last_chunk_valid = false;
 }
 
 // Room for n more samples at the tail of the output queue (moves the content to the front, grows if it must).
@@ -353,6 +357,7 @@ float* oq_room(rvcn_stream* s, size_t n) {
 
 // Converts the collected chunk (s->blk) and appends the result to the output queue.
 int run_chunk(rvcn_stream* s) {
+  s->last_chunk_valid = false;
   const double t0 = rvcn::now_ms();
   const size_t W = size_t(s->window), B = size_t(s->block);
   std::memmove(s->win.data(), s->win.data() + B, sizeof(float) * (W - B));
@@ -427,6 +432,7 @@ int run_chunk(rvcn_stream* s) {
   s->times.total_ms = (rvcn::now_ms() - t0) + s->rs_in_acc;
   s->rs_in_acc = 0;
   ++s->times.calls;
+  s->last_chunk_valid = true;
   return RVCN_OK;
 }
 
@@ -757,6 +763,41 @@ int rvcn_stream_get_position(const rvcn_stream* s, rvcn_stream_position* pos) {
   pos->input_end = s->input_end_written;
   pos->buffered_input = s->in_total - s->input_end_converted;
   pos->pending_output = s->out_produced - s->out_written;
+  return RVCN_OK;
+}
+
+int rvcn_stream_get_f0_snapshot(const rvcn_stream* s, rvcn_f0_snapshot* snapshot) {
+  if (!s || !snapshot || snapshot->struct_size != sizeof(rvcn_f0_snapshot)) {
+    seterr("rvcn_stream_get_f0_snapshot: invalid argument or struct size");
+    return RVCN_ERR_ARG;
+  }
+  snapshot->frame_count = 0;
+  snapshot->chunk = 0;
+  const bool cpu = s->info.backend == RVCN_BACKEND_CPU;
+  const bool directml = s->info.backend == RVCN_BACKEND_DIRECTML;
+  if (!s->info.has_f0 || !(cpu || directml)) {
+    seterr("rvcn_stream_get_f0_snapshot: requires a CPU or DirectML stream with an F0 model");
+    return RVCN_ERR_UNSUPPORTED;
+  }
+  if (!s->last_chunk_valid) return RVCN_OK;
+  const int64_t window_start = s->chunks * s->block - s->window;
+  if (cpu) {
+    auto& pipe = *static_cast<const CpuBackend*>(s->be.self)->pipe;
+    const auto& rmvpe = pipe.rmvpe();
+    rvcn::ScopedDenormalsOff dz;
+    // Read the retained salience with the same decoder used before the in-place pitch processing.
+    rvcn::debug::copy_f0_frames(*snapshot, window_start, s->window, pipe.f0_samples,
+                               pipe.f0_frames, pipe.T, pipe.opt.skip_head,
+                               pipe.opt.f0_mode == rvcn::F0Mode::Rolling, pipe.last_pitchf(),
+                               [&](int i) { return rvcn::Rmvpe::decode(rmvpe.salience(i)); },
+                               [&](int i) { return pipe.last_pitch()[i]; });
+  }
+#ifdef RVCN_WITH_DIRECTML
+  else {
+    rvcn_directml_copy_f0(s->be.self, window_start, *snapshot);
+  }
+#endif
+  if (snapshot->frame_count != 0) snapshot->chunk = s->chunks;
   return RVCN_OK;
 }
 

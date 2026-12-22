@@ -17,7 +17,9 @@ jobs:
       - name: Build the CPU engine and diagnostic tools
         run: |
           cmake -S src/engines/rvc -B "$RUNNER_TEMP/rvcn" -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/rvcn" --parallel 2 --target rvcn_static rvcn_pth rvcn_index rvcn_resample
+          cmake --build "$RUNNER_TEMP/rvcn" --parallel 2 --target rvcn_static rvcn_pth rvcn_index rvcn_resample rvcn_f0_snapshot_test
+      - name: Check F0 frame alignment
+        run: '"$RUNNER_TEMP/rvcn/rvcn_f0_snapshot_test"'
       - name: Check common sample-rate conversions
         run: |
           "$RUNNER_TEMP/rvcn/rvcn_resample" --from 48000 --to 16000 --brief

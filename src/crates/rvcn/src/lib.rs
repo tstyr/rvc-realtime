@@ -251,6 +251,41 @@ pub struct Times {
     pub calls: u64,
 }
 
+/// Caller-owned storage for the last F0 window. Times are in inference input samples.
+#[derive(Clone, Debug, Default)]
+pub struct F0Snapshot(sys::rvcn_f0_snapshot);
+
+impl F0Snapshot {
+    pub fn frames(&self) -> &[sys::rvcn_f0_frame] {
+        let count = (self.0.frame_count as usize).min(self.0.frames.len());
+        &self.0.frames[..count]
+    }
+
+    pub fn chunk(&self) -> i64 {
+        self.0.chunk
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.0.sample_rate
+    }
+
+    pub fn hop_samples(&self) -> u32 {
+        self.0.hop_samples
+    }
+
+    pub fn rmvpe_first_sample(&self) -> i64 {
+        self.0.rmvpe_first_sample
+    }
+
+    pub fn conditioning_first_sample(&self) -> i64 {
+        self.0.conditioning_first_sample
+    }
+
+    pub fn synth_tail_first_sample(&self) -> i64 {
+        self.0.synth_tail_first_sample
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     /// 引数の誤り。
@@ -795,6 +830,12 @@ impl Engine {
             total_ms: t.total_ms,
             calls: t.calls,
         }
+    }
+
+    /// Copy CPU/DirectML pitch data from the last processed chunk, without running another inference.
+    pub fn f0_snapshot(&self, snapshot: &mut F0Snapshot) -> Result<()> {
+        // SAFETY: this stream is live and snapshot owns a correctly sized writable C buffer.
+        check(unsafe { sys::rvcn_stream_get_f0_snapshot(self.raw.as_ptr(), &mut snapshot.0) })
     }
 }
 

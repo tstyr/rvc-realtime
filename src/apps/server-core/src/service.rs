@@ -8,8 +8,8 @@
 use crate::{
     cache,
     debug::{
-        DebugChannel, DebugContext, DebugMetrics, DebugPerformanceProbe, DebugQueues,
-        DebugRingOccupancy, DebugSnapshot, DebugStages, DebugTimings,
+        DebugChannel, DebugContext, DebugMetrics, DebugPerformanceProbe, DebugPitchProbe,
+        DebugQueues, DebugRingOccupancy, DebugSnapshot, DebugStages, DebugTimings, PitchCapture,
     },
     device::{self, AudioShared, Capture, Render},
     error::{ServerCoreError, ServerCoreResult},
@@ -391,6 +391,7 @@ struct Shared {
     wake: Condvar,
     status: Mutex<Status>,
     debug_performance: Arc<AtomicUsize>,
+    debug_pitch: Arc<PitchCapture>,
     /// 変換スレッドが反映し終えた世代。
     applied: Mutex<u64>,
     applied_cv: Condvar,
@@ -954,6 +955,7 @@ impl ServerCore {
             wake: Condvar::new(),
             status: Mutex::new(status),
             debug_performance: Arc::new(AtomicUsize::new(0)),
+            debug_pitch: Arc::new(PitchCapture::default()),
             applied: Mutex::new(0),
             applied_cv: Condvar::new(),
             shutdown: AtomicBool::new(false),
@@ -1880,11 +1882,16 @@ impl ServerCore {
         DebugPerformanceProbe(observers)
     }
 
+    pub fn debug_pitch_probe(&self) -> Option<DebugPitchProbe> {
+        self.shared.debug_pitch.subscribe()
+    }
+
     /// Capture one channel for the same configuration and stream. None ends the capture.
     pub fn debug_snapshot(
         &self,
         context: &DebugContext,
         channel: DebugChannel,
+        pitch_probe: Option<&DebugPitchProbe>,
     ) -> Option<DebugSnapshot> {
         if self.shared.desired.lock().unwrap().generation != context.generation {
             return None;
@@ -1896,6 +1903,24 @@ impl ServerCore {
         let status = self.shared.status.lock().unwrap();
         if status.state != State::Running || status.stream_generation != context.stream_generation {
             return None;
+        }
+        if channel == DebugChannel::Pitch {
+            let probe = pitch_probe?;
+            let last_block = status.perf.blocks;
+            drop(status);
+            let reading = self.shared.debug_pitch.latest.lock().unwrap().clone();
+            let ready = reading.probe_id == probe.id
+                && reading.generation == context.generation
+                && reading.audio_session == context.audio_session
+                && reading.block_id > context.first_block
+                && reading.block_id <= last_block
+                && !reading.snapshot.frames().is_empty();
+            return Some(DebugSnapshot {
+                block_id: if ready { reading.block_id } else { 0 },
+                metrics: DebugMetrics::Pitch {
+                    pitch: ready.then(|| reading.measurement()),
+                },
+            });
         }
         let perf = &status.perf;
         let has_block = perf.blocks != 0;
@@ -1947,6 +1972,7 @@ impl ServerCore {
                     },
                 }
             }
+            DebugChannel::Pitch => unreachable!("pitch samples are handled above"),
         };
         Some(DebugSnapshot {
             block_id: perf.blocks,
@@ -3326,6 +3352,18 @@ impl Worker {
             }
             self.perf.index_ms_last = engine.index_ms();
             self.perf.resample_ms_last = engine.resample_ms();
+            if error.is_none()
+                && !block.is_empty()
+                && let Some(probe_id) = self.shared.debug_pitch.take_request()
+                && let Ok(mut capture) = self.shared.debug_pitch.latest.try_lock()
+                && engine.f0_snapshot(&mut capture.snapshot).is_ok()
+                && !capture.snapshot.frames().is_empty()
+            {
+                capture.probe_id = probe_id;
+                capture.generation = self.desired.generation;
+                capture.audio_session = self.session;
+                capture.block_id = self.perf.blocks + 1;
+            }
             if debug_timing && engine.info().backend == rvcn::Backend::Cpu {
                 core_times = Some((engine.times(), engine.info().has_f0));
             }
