@@ -8,8 +8,8 @@
 use crate::{
     cache,
     debug::{
-        DebugChannel, DebugContext, DebugMetrics, DebugPerformanceProbe, DebugPitchProbe,
-        DebugLiveProbe, DebugQueues, DebugRingOccupancy, DebugSnapshot, DebugStages, DebugTimings,
+        DebugChannel, DebugContext, DebugLiveProbe, DebugMetrics, DebugPerformanceProbe,
+        DebugPitchProbe, DebugQueues, DebugRingOccupancy, DebugSnapshot, DebugStages, DebugTimings,
         DebugWaveProbe, LiveCapture, LiveMark, PitchCapture, WaveCapture, WaveMark,
     },
     device::{self, AudioShared, Capture, Render},
@@ -3431,11 +3431,17 @@ impl Worker {
         };
         let t0 = Instant::now();
         let live_request = self.shared.debug_live.request_for_block();
-        let live_mark = (live_request != 0).then(|| LiveMark {
-            block: self.perf.blocks + 1,
-            generation: self.desired.generation,
-            session: self.session,
-        }).filter(|mark| self.shared.debug_live.begin(*mark, live_request, self.rates.0, &self.buf_in));
+        let live_mark = (live_request != 0)
+            .then(|| LiveMark {
+                block: self.perf.blocks + 1,
+                generation: self.desired.generation,
+                session: self.session,
+            })
+            .filter(|mark| {
+                self.shared
+                    .debug_live
+                    .begin(*mark, live_request, self.rates.0, &self.buf_in)
+            });
         let wave_mark = self.shared.debug_wave.enabled().then(|| WaveMark {
             block: self.perf.blocks + 1,
             generation: self.desired.generation,
@@ -3579,8 +3585,14 @@ impl Worker {
         let out_db = level_db(&block);
         self.write_block(&block, meta);
         if let Some(mark) = live_mark {
-            let engine = self.engine.as_ref().map(|(_, engine)| engine).filter(|_| !passthrough);
-            self.shared.debug_live.finish(mark, self.rates.1, &block, engine);
+            let engine = self
+                .engine
+                .as_ref()
+                .map(|(_, engine)| engine)
+                .filter(|_| !passthrough);
+            self.shared
+                .debug_live
+                .finish(mark, self.rates.1, &block, engine);
         }
         if let Some(mark) = &wave_mark {
             self.shared.debug_wave.finish(mark, &block);

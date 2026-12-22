@@ -23,7 +23,15 @@ pub struct DiagnosticLane {
 
 impl Default for DiagnosticLane {
     fn default() -> Self {
-        Self { rate: 0, frames: 0, clips: 0, envelope: [[0.0; 2]; WAVE_BINS], pcm: [0.0; MAX_PCM], bins: 0, samples: 0 }
+        Self {
+            rate: 0,
+            frames: 0,
+            clips: 0,
+            envelope: [[0.0; 2]; WAVE_BINS],
+            pcm: [0.0; MAX_PCM],
+            bins: 0,
+            samples: 0,
+        }
     }
 }
 
@@ -32,7 +40,11 @@ impl DiagnosticLane {
         self.rate = rate;
         self.frames = input.len();
         self.clips = 0;
-        self.bins = if request & LIVE_WAVE != 0 { input.len().min(WAVE_BINS) } else { 0 };
+        self.bins = if request & LIVE_WAVE != 0 {
+            input.len().min(WAVE_BINS)
+        } else {
+            0
+        };
         for bin in 0..self.bins {
             let from = bin * input.len() / self.bins;
             let until = (bin + 1) * input.len() / self.bins;
@@ -50,13 +62,24 @@ impl DiagnosticLane {
         } else {
             0
         };
-        for (out, &v) in self.pcm[..self.samples].iter_mut().zip(&input[input.len() - self.samples..]) {
-            *out = if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
+        for (out, &v) in self.pcm[..self.samples]
+            .iter_mut()
+            .zip(&input[input.len() - self.samples..])
+        {
+            *out = if v.is_finite() {
+                v.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
         }
     }
 
-    pub fn envelope(&self) -> &[[f32; 2]] { &self.envelope[..self.bins] }
-    pub fn pcm(&self) -> &[f32] { &self.pcm[..self.samples] }
+    pub fn envelope(&self) -> &[[f32; 2]] {
+        &self.envelope[..self.bins]
+    }
+    pub fn pcm(&self) -> &[f32] {
+        &self.pcm[..self.samples]
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -93,18 +116,25 @@ pub(crate) struct LiveCapture {
 
 impl LiveCapture {
     pub(crate) fn subscribe(self: &Arc<Self>) -> Option<DebugLiveProbe> {
-        self.active.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).ok()?;
+        self.active
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()?;
         self.latest.lock().unwrap().complete = false;
         Some(DebugLiveProbe(self.clone()))
     }
 
     pub(crate) fn request_for_block(&self) -> u8 {
-        if self.request.load(Ordering::Relaxed) == 0 { 0 }
-        else { self.request.swap(0, Ordering::Relaxed) }
+        if self.request.load(Ordering::Relaxed) == 0 {
+            0
+        } else {
+            self.request.swap(0, Ordering::Relaxed)
+        }
     }
 
     pub(crate) fn begin(&self, mark: LiveMark, request: u8, rate: u32, pcm: &[f32]) -> bool {
-        let Ok(mut latest) = self.latest.try_lock() else { return false };
+        let Ok(mut latest) = self.latest.try_lock() else {
+            return false;
+        };
         latest.mark = mark;
         latest.request = request;
         latest.complete = false;
@@ -112,13 +142,25 @@ impl LiveCapture {
         true
     }
 
-    pub(crate) fn finish(&self, mark: LiveMark, rate: u32, pcm: &[f32], engine: Option<&rvcn::Engine>) {
-        let Ok(mut latest) = self.latest.try_lock() else { return };
-        if latest.mark != mark || latest.complete { return; }
+    pub(crate) fn finish(
+        &self,
+        mark: LiveMark,
+        rate: u32,
+        pcm: &[f32],
+        engine: Option<&rvcn::Engine>,
+    ) {
+        let Ok(mut latest) = self.latest.try_lock() else {
+            return;
+        };
+        if latest.mark != mark || latest.complete {
+            return;
+        }
         let request = latest.request;
         latest.output.sample(rate, pcm, request);
         latest.feature.valid = 0;
-        if request & LIVE_FEATURE != 0 && let Some(engine) = engine {
+        if request & LIVE_FEATURE != 0
+            && let Some(engine) = engine
+        {
             let _ = engine.feature_snapshot(&mut latest.feature);
         }
         latest.complete = true;
@@ -132,21 +174,31 @@ impl DebugLiveProbe {
         if mask == 0 {
             self.0.request.store(0, Ordering::Relaxed);
         } else {
-            self.0.request.fetch_or(mask & (LIVE_WAVE | LIVE_SPECTRUM | LIVE_FEATURE), Ordering::Relaxed);
+            self.0.request.fetch_or(
+                mask & (LIVE_WAVE | LIVE_SPECTRUM | LIVE_FEATURE),
+                Ordering::Relaxed,
+            );
         }
     }
 
     pub fn read(&self, context: &DebugContext, mask: u8) -> Option<DiagnosticSample> {
         let mut latest = self.0.latest.lock().unwrap();
-        if !latest.complete || latest.mark.generation != context.generation
-            || latest.mark.session != context.audio_session || latest.mark.block <= context.first_block
+        if !latest.complete
+            || latest.mark.generation != context.generation
+            || latest.mark.session != context.audio_session
+            || latest.mark.block <= context.first_block
         {
             return None;
         }
         latest.complete = false;
         let feature = (latest.feature.valid != 0 && mask & LIVE_FEATURE != 0)
             .then(|| std::mem::take(&mut latest.feature));
-        Some(DiagnosticSample { block: latest.mark.block, input: latest.input.clone(), output: latest.output.clone(), feature })
+        Some(DiagnosticSample {
+            block: latest.mark.block,
+            input: latest.input.clone(),
+            output: latest.output.clone(),
+            feature,
+        })
     }
 }
 

@@ -35,18 +35,43 @@ pub struct LiveIndexReading {
 
 impl LiveIndex {
     pub fn reading(&self, features: &rvcn::FeatureSnapshot) -> Option<LiveIndexReading> {
-        if features.valid == 0 || features.index_active == 0 { return None; }
+        if features.valid == 0 || features.index_active == 0 {
+            return None;
+        }
         let input = self.basis.project(&features.input);
         let mixed = self.basis.project(&features.mixed);
         let protected = self.basis.project(&features.protected_phone);
-        if !input.into_iter().chain(mixed).chain(protected).all(f32::is_finite) { return None; }
-        let hits = (0..(features.hit_count as usize).min(features.hit_ids.len())).filter_map(|i| {
-            let id = features.hit_ids[i];
-            let distance = features.hit_distances[i];
-            let weight = features.hit_weights[i];
-            (distance.is_finite() && weight.is_finite()).then(|| (id.to_string(), distance, weight, self.rows.get(&id).copied().flatten()))
-        }).collect();
-        Some(LiveIndexReading { sample: features.input_sample, input, mixed, protected, search_ms: features.index_ms, hits })
+        if !input
+            .into_iter()
+            .chain(mixed)
+            .chain(protected)
+            .all(f32::is_finite)
+        {
+            return None;
+        }
+        let hits = (0..(features.hit_count as usize).min(features.hit_ids.len()))
+            .filter_map(|i| {
+                let id = features.hit_ids[i];
+                let distance = features.hit_distances[i];
+                let weight = features.hit_weights[i];
+                (distance.is_finite() && weight.is_finite()).then(|| {
+                    (
+                        id.to_string(),
+                        distance,
+                        weight,
+                        self.rows.get(&id).copied().flatten(),
+                    )
+                })
+            })
+            .collect();
+        Some(LiveIndexReading {
+            sample: features.input_sample,
+            input,
+            mixed,
+            protected,
+            search_ms: features.index_ms,
+            hits,
+        })
     }
 }
 
@@ -57,22 +82,55 @@ fn conflict(message: &str) -> ServerCoreError {
 impl ServerCore {
     /// Project an INDEX once while stopped. The runtime cache keeps compact coordinates only.
     pub fn prepare_live_index(&self, cancelled: impl Fn() -> bool) -> ServerCoreResult<LiveIndex> {
-        let model_id = self.settings().model_id.ok_or_else(|| ServerCoreError::not_found("no model selected"))?;
+        let model_id = self
+            .settings()
+            .model_id
+            .ok_or_else(|| ServerCoreError::not_found("no model selected"))?;
         self.inspect_index(cancelled, |index, _, revision, sha, stopped| {
             let (view, points) = index.view()?;
             let basis = index.projection()?;
             let vectors = view.index.vectors;
             let mut rows = HashMap::new();
             for first in (0..vectors as u64).step_by(2048) {
-                if stopped() { return Err(conflict("index preparation cancelled")); }
-                for (id, xyz) in index.project_rows(first, (vectors as u64 - first).min(2048) as u32)? {
-                    rows.entry(id).and_modify(|existing| { if *existing != Some(xyz) { *existing = None; } }).or_insert(Some(xyz));
+                if stopped() {
+                    return Err(conflict("index preparation cancelled"));
+                }
+                for (id, xyz) in
+                    index.project_rows(first, (vectors as u64 - first).min(2048) as u32)?
+                {
+                    rows.entry(id)
+                        .and_modify(|existing| {
+                            if *existing != Some(xyz) {
+                                *existing = None;
+                            }
+                        })
+                        .or_insert(Some(xyz));
                 }
             }
-            if stopped() { return Err(conflict("index preparation cancelled")); }
+            if stopped() {
+                return Err(conflict("index preparation cancelled"));
+            }
             Ok(LiveIndex {
-                model_id, revision, sha256: sha.into(), vectors, explained: view.explained, basis, rows,
-                points: points.into_iter().map(|p| (p.row, p.id.to_string(), p.list, p.list_size, p.position, p.centroid)).collect(),
+                model_id,
+                revision,
+                sha256: sha.into(),
+                vectors,
+                explained: view.explained,
+                basis,
+                rows,
+                points: points
+                    .into_iter()
+                    .map(|p| {
+                        (
+                            p.row,
+                            p.id.to_string(),
+                            p.list,
+                            p.list_size,
+                            p.position,
+                            p.centroid,
+                        )
+                    })
+                    .collect(),
             })
         })
     }
