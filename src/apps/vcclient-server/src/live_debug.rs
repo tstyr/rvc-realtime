@@ -75,10 +75,20 @@ enum Control {
 }
 
 struct Cancel(Arc<AtomicBool>);
-impl Drop for Cancel {
-    fn drop(&mut self) {
+impl Cancel {
+    fn stop(&self) {
         self.0.store(true, Ordering::Release);
     }
+}
+impl Drop for Cancel {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+struct Preparation {
+    cancel: Cancel,
+    task: JoinHandle<Result<LiveIndex, server_core::ServerCoreError>>,
 }
 
 pub(super) async fn upgrade(
@@ -152,9 +162,7 @@ fn safe_log_text(text: &str) -> String {
 
 async fn run(mut socket: WebSocket, app: App) {
     let core = &app.server_core;
-    let cancel = Cancel(Arc::new(AtomicBool::new(false)));
-    let mut pending_index: Option<JoinHandle<Result<LiveIndex, server_core::ServerCoreError>>> =
-        None;
+    let mut pending_index: Option<Preparation> = None;
     let Some(audio) = core.debug_live_probe() else {
         return;
     };
@@ -181,6 +189,7 @@ async fn run(mut socket: WebSocket, app: App) {
                 Some(Ok(Message::Text(text))) => match serde_json::from_str::<Control>(&text) {
                     Ok(Control::Subscribe { version: 1, channels }) if channels.len() <= 7 => {
                         let new = channels.into_iter().collect::<HashSet<_>>();
+                        if !new.contains(&Feed::Index) && let Some(pending) = &pending_index { pending.cancel.stop(); }
                         if !new.contains(&Feed::Index) || !feeds.contains(&Feed::Index) { index_sent = None; }
                         if new.contains(&Feed::Pitch) && !feeds.contains(&Feed::Pitch) { last_pitch = 0; }
                         last_metrics = 0;
@@ -192,10 +201,16 @@ async fn run(mut socket: WebSocket, app: App) {
                         } else { None };
                         if !feeds.contains(&Feed::Pitch) { pitch = None; }
                     }
-                    Ok(Control::PrepareIndex { version: 1 }) if feeds.contains(&Feed::Index) && pending_index.is_none() => {
+                    Ok(Control::PrepareIndex { version: 1 }) if feeds.contains(&Feed::Index) => {
+                        if pending_index.is_some() {
+                            if !send_json(&mut socket, json!({"type":"index_error","version":1,"code":"busy"})).await { break; }
+                            continue;
+                        }
                         let core = core.clone();
-                        let cancel = cancel.0.clone();
-                        pending_index = Some(tokio::task::spawn_blocking(move || core.prepare_live_index(|| cancel.load(Ordering::Acquire))));
+                        let stopped = Arc::new(AtomicBool::new(false));
+                        let cancel = Cancel(stopped.clone());
+                        let task = tokio::task::spawn_blocking(move || core.prepare_live_index(|| stopped.load(Ordering::Acquire)));
+                        pending_index = Some(Preparation { cancel, task });
                         if !send_json(&mut socket, json!({"type":"index_preparing","version":1})).await { break; }
                     }
                     _ => break,
@@ -210,8 +225,11 @@ async fn run(mut socket: WebSocket, app: App) {
                 }
                 tick = tick.wrapping_add(1);
                 let elapsed = started.elapsed().as_millis() as u64;
-                if pending_index.as_ref().is_some_and(JoinHandle::is_finished) {
-                    let result = pending_index.take().unwrap().await;
+                if pending_index.as_ref().is_some_and(|item| item.task.is_finished()) {
+                    let pending = pending_index.take().unwrap();
+                    let cancelled = pending.cancel.0.load(Ordering::Acquire);
+                    let result = pending.task.await;
+                    if cancelled { continue; }
                     match result {
                         Ok(Ok(index)) => {
                             *app.debug.live_index.lock().unwrap() = Some(Arc::new(index));
