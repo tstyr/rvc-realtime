@@ -51,6 +51,9 @@ export interface ReplayF0Trace {
 
 export interface ReplayManifest {
   schema_version: number;
+  version?: string;
+  commit?: string | null;
+  seed?: number;
   backend: "cpu" | "directml";
   description: string;
   settings: Settings;
@@ -58,6 +61,7 @@ export interface ReplayManifest {
   index_revision: number | null;
   input_pcm_sha256: string;
   model_sha256: string;
+  index_sha256?: string | null;
   sample_rate: number;
   input_frames: number;
   output_frames: number;

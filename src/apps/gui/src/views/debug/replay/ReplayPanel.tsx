@@ -30,6 +30,7 @@ interface Job {
 type Phase = "idle" | "reading" | "building" | "converting";
 const AlignedPitchPanel = lazy(() => import("../acoustics/AlignedPitchPanel"));
 const FeatureView = lazy(() => import("./FeatureView"));
+const AdaptivePanel = lazy(() => import("./AdaptivePanel"));
 const HISTORY_KEY = "rvc-replay-experiments-v1";
 
 function storedHistory(): ReplayManifest[] {
@@ -52,7 +53,13 @@ function storedHistory(): ReplayManifest[] {
   }
 }
 
-function ReplayAudio({ file, takes }: { file: File; takes: Take[] }) {
+export function ReplayAudio({
+  file,
+  takes,
+}: {
+  file: File;
+  takes: (Pick<Take, "id" | "wav" | "manifest"> & { volume?: number })[];
+}) {
   const t = debugText(useStore((s) => s.lang));
   const audio = useRef<HTMLAudioElement>(null);
   const source = useRef<{ url: string; skip: number; blob: Blob } | null>(null);
@@ -77,9 +84,10 @@ function ReplayAudio({ file, takes }: { file: File; takes: Take[] }) {
     }
   }, [file, takes]);
 
-  const play = (blob: Blob, skip: number) => {
+  const play = (blob: Blob, skip: number, volume = 1) => {
     const player = audio.current;
     if (!player) return;
+    player.volume = volume;
     if (source.current?.blob !== blob) {
       const time = player.ended ? 0 : Math.max(0, player.currentTime - (source.current?.skip ?? 0));
       player.pause();
@@ -97,8 +105,8 @@ function ReplayAudio({ file, takes }: { file: File; takes: Take[] }) {
     <div className="stack">
       <div className="row">
         <button onClick={() => play(file, 0)}>{t.playInput}</button>
-        {takes.map(({ id, wav, manifest }) => (
-          <button key={id} onClick={() => play(wav, manifest.latency_samples / manifest.sample_rate)}>
+        {takes.map(({ id, wav, manifest, volume }) => (
+          <button key={id} onClick={() => play(wav, manifest.latency_samples / manifest.sample_rate, volume)}>
             {t.playOutput} {id}
           </button>
         ))}
@@ -134,6 +142,7 @@ export default function ReplayPanel({
   const [backend, setBackend] = useState("");
   const [values, setValues] = useState({ pitch_shift: "", index_ratio: "", protect: "" });
   const [formantShift, setFormantShift] = useState("0");
+  const [adaptive, setAdaptive] = useState<ReplayOptions | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState("");
   const [percent, setPercent] = useState(0);
@@ -165,7 +174,7 @@ export default function ReplayPanel({
     if ((!connected || busy) && job.current) stop();
   }, [busy, connected, stop]);
 
-  const start = () => {
+  const start = (optimize = false) => {
     if (!file || busy || !connected || job.current) return;
     const options: ReplayOptions = {};
     if (allowF0 && captureF0) options.capture_f0 = true;
@@ -188,6 +197,10 @@ export default function ReplayPanel({
         return;
       }
       options[key] = value;
+    }
+    if (optimize) {
+      setAdaptive(options);
+      return;
     }
     const current: Job = {};
     job.current = current;
@@ -288,6 +301,21 @@ export default function ReplayPanel({
             : error === "invalid_argument"
               ? t.replayInvalid
               : t.replayFailed;
+  if (adaptive && file) {
+    return (
+      <Suspense fallback={<p role="status">{t.loading}</p>}>
+        <AdaptivePanel
+          file={file}
+          options={adaptive}
+          onBack={() => setAdaptive(null)}
+          onApply={(shift) => {
+            setFormantShift(String(shift));
+            setAdaptive(null);
+          }}
+        />
+      </Suspense>
+    );
+  }
   if (comparison) {
     return (
       <Suspense fallback={<p role="status">{t.loading}</p>}>
@@ -327,11 +355,20 @@ export default function ReplayPanel({
         <button onClick={onBack}>{t.back}</button>
         <button
           disabled={!file || !(modelId || settings?.model_id) || !connected || busy || active}
-          onClick={start}
+          onClick={() => start()}
           data-testid="replay-start"
         >
           {t.replayRun}
         </button>
+        {allowFormant && allowFeatures ? (
+          <button
+            onClick={() => start(true)}
+            disabled={!file || !(modelId || settings?.model_id) || !connected || busy || active}
+            data-testid="adaptive-open"
+          >
+            {t.adaptiveTitle}
+          </button>
+        ) : null}
         {active ? <button onClick={stop}>{t.replayCancel}</button> : null}
         {allowFeatures ? (
           <button onClick={() => setShowHistory(!showHistory)}>{t.replayHistory}</button>
