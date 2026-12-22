@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../../../store";
 import { debugText } from "../strings";
 import { AcousticPlot } from "./AcousticPlot";
+import type { AcousticProfile } from "./analysis";
 import {
   waveRoles,
   type AcousticResult,
@@ -29,6 +30,7 @@ export default function AcousticsPanel({
   const [time, setTime] = useState(0);
   const [logarithmic, setLogarithmic] = useState(false);
   const [levelMatch, setLevelMatch] = useState(false);
+  const [profile, setProfile] = useState<AcousticProfile>("speech");
   const [playing, setPlaying] = useState<WaveRole | null>(null);
   const worker = useRef<Worker | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -108,7 +110,7 @@ export default function AcousticsPanel({
         if (worker.current !== task) return;
       }
       task.postMessage(
-        { mode, inputs } satisfies AnalysisRequest,
+        { mode, inputs, profile } satisfies AnalysisRequest,
         inputs.map((input) => input.bytes),
       );
     } catch {
@@ -164,6 +166,25 @@ export default function AcousticsPanel({
       </div>
       <p className="muted">{t.wavLimits}</p>
       {running ? <p className="notice">{t.stopForAnalysis}</p> : null}
+      {mode === "formants" ? (
+        <label>
+          {t.analysisVoiceProfile}{" "}
+          <select
+            value={profile}
+            disabled={state === "working"}
+            data-testid="acoustic-profile"
+            onChange={(event) => {
+              setProfile(event.target.value === "singing" ? "singing" : "speech");
+              setResults([]);
+              setState("idle");
+              setTime(0);
+            }}
+          >
+            <option value="speech">{t.analysisSpeech}</option>
+            <option value="singing">{t.analysisSinging}</option>
+          </select>
+        </label>
+      ) : null}
       <div className="stack">
         {waveRoles.map((role) => (
           <label className="debug-file" key={role}>
@@ -257,11 +278,16 @@ export default function AcousticsPanel({
                   {result.pitch ? (
                     <>
                       <span>F0 {hz(result.pitch.f0_hz[frame])}</span>
-                      {[0, 1, 2].map((i) => (
-                        <span key={i}>
-                          F{i + 1} {hz(result.pitch?.formants_hz[frame * 3 + i])}
-                        </span>
-                      ))}
+                      {[0, 1, 2].map((i) => {
+                        const offset = frame * 3 + i;
+                        const prominence = result.pitch?.formants_prominence_db[offset];
+                        return (
+                          <span key={i}>
+                            F{i + 1} {hz(result.pitch?.formants_hz[offset])}
+                            {prominence ? ` (${prominence.toFixed(1)} dB)` : ""}
+                          </span>
+                        );
+                      })}
                     </>
                   ) : null}
                 </div>

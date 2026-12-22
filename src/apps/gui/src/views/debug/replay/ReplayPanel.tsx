@@ -140,6 +140,10 @@ const overrides = [
   { key: "index_ratio", label: "replayIndexRatio", min: 0, max: 1, step: 0.01 },
   { key: "protect", label: "replayProtect", min: 0, max: 0.5, step: 0.01 },
 ] as const;
+const windowOverrides = [
+  { key: "chunk_sec", label: "replayChunk", min: 0.01, max: 2, step: 0.01 },
+  { key: "context_sec", label: "replayContext", min: 0, max: 10, step: 0.01 },
+] as const;
 
 export default function ReplayPanel({
   onBack,
@@ -147,6 +151,7 @@ export default function ReplayPanel({
   allowFeatures,
   allowFormant,
   allowProcessed,
+  allowWindow,
   layers,
 }: {
   onBack: () => void;
@@ -154,6 +159,7 @@ export default function ReplayPanel({
   allowFeatures: boolean;
   allowFormant: boolean;
   allowProcessed: boolean;
+  allowWindow: boolean;
   layers?: DebugCapabilities["replay_layers"];
 }) {
   const t = debugText(useStore((s) => s.lang));
@@ -167,7 +173,14 @@ export default function ReplayPanel({
   const [recordingActive, setRecordingActive] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const [backend, setBackend] = useState("");
-  const [values, setValues] = useState({ pitch_shift: "", index_ratio: "", protect: "" });
+  const [values, setValues] = useState({
+    pitch_shift: "",
+    index_ratio: "",
+    protect: "",
+    chunk_sec: "",
+    context_sec: "",
+  });
+  const supportedOverrides = allowWindow ? [...overrides, ...windowOverrides] : overrides;
   const [formantShift, setFormantShift] = useState("0");
   const [captureProcessed, setCaptureProcessed] = useState(false);
   const [acoustics, setAcoustics] = useState<{
@@ -232,7 +245,7 @@ export default function ReplayPanel({
       options.formant_shift = value;
     }
     if (backend === "cpu" || backend === "directml") options.backend = backend;
-    for (const { key, min, max } of overrides) {
+    for (const { key, min, max } of supportedOverrides) {
       if (values[key] === "") continue;
       const value = Number(values[key]);
       if (!Number.isFinite(value) || value < min || value > max) {
@@ -561,7 +574,7 @@ export default function ReplayPanel({
             <option value="directml">DirectML</option>
           </select>
         </label>
-        {overrides.map(({ key, label, min, max, step }) => (
+        {supportedOverrides.map(({ key, label, min, max, step }) => (
           <label key={key}>
             {t[label]}{" "}
             <input
@@ -720,6 +733,12 @@ export default function ReplayPanel({
                   {(manifest.output_frames / manifest.sample_rate).toFixed(2)} s
                 </p>
                 <div className="row muted" data-testid="replay-take-settings">
+                  {manifest.settings.model ? (
+                    <span>
+                      {t.replayChunk} {manifest.settings.model.chunk_sec} · {t.replayContext}{" "}
+                      {manifest.settings.model.context_sec}
+                    </span>
+                  ) : null}
                   {manifest.formant_shift !== undefined ? (
                     <span>
                       {t.replayFormant} {manifest.formant_shift}

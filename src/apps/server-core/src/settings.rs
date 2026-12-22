@@ -12,6 +12,7 @@ use serde_json::{Map, Value};
 
 /// 秒の小数 (JSON) ⇔ 10 ms 単位の整数 (内部)。0.01 の倍数でない値は拒否する。
 mod centi {
+    use super::duration_centiseconds;
     use serde::{Deserialize, Deserializer, Serializer, de::Error};
     pub fn serialize<S: Serializer>(cs: &u32, s: S) -> Result<S::Ok, S::Error> {
         // 8 / 100.0 は 0.08 に最も近い倍精度値なので、JSON には 0.08 と出る
@@ -19,15 +20,17 @@ mod centi {
     }
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
         let sec = f64::deserialize(d)?;
-        let scaled = sec * 100.0;
-        let cs = scaled.round();
-        if !sec.is_finite() || !(0.0..=1.0e6).contains(&cs) || (scaled - cs).abs() > 1e-6 {
-            return Err(D::Error::custom(
-                "a time in seconds must be a non-negative multiple of 0.01",
-            ));
-        }
-        Ok(cs as u32)
+        duration_centiseconds(sec).ok_or_else(|| {
+            D::Error::custom("a time in seconds must be a non-negative multiple of 0.01")
+        })
     }
+}
+
+pub(crate) fn duration_centiseconds(sec: f64) -> Option<u32> {
+    let scaled = sec * 100.0;
+    let cs = scaled.round();
+    (sec.is_finite() && (0.0..=1.0e6).contains(&cs) && (scaled - cs).abs() <= 1e-6)
+        .then_some(cs as u32)
 }
 
 /// モデルごとの設定。

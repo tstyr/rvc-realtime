@@ -535,3 +535,5 @@ F0 採取未指定・F0 なし・有効フレームなしの場合は `f0_trace`
 `options.capture_processed` が true で `processed_wave` が返る試行では、変換出力 WAV に続けて HuBERT 用入力 WAV をもう 1 フレーム送ります。どちらもモノラルの IEEE Float32 です。2 つ目の WAV は公称遅延がなく、`manifest.input_frames` と同じサンプル数です。入力ゲイン、ノイズゲート、選択したフォルマント前処理を反映します。
 
 `model.live_formant_shift` を ±3 半音相当で指定します。0 が標準です。`model.live_formant_adaptive` を true にすると F0 対応モデルで有声時の緩やかな補正が可能になります。CPU と DirectML の実験モードです。`status.engine.formant_delay_sec` は前処理の遅延、`live_formant_shift` は適用中の値、`live_formant_limited` は処理負荷による制限を示します。
+
+`debug/capabilities.replay_window` が true のとき、`options.chunk_sec` と `options.context_sec` を試行ごとに指定できます。10 ms 刻みで、チャンクは 0.01〜2 秒、コンテキストは 0〜10 秒です。省略時はモデル設定を使用し、採用した値は `manifest.settings.model` に記録します。

@@ -95,7 +95,7 @@ function paintPitch(
   ctx.lineTo(width - margin, margin + upperHeight);
   ctx.stroke();
   ctx.setLineDash([]);
-  line(pitch.f0_hz, 1, 0, margin, upperHeight, 500, fg);
+  line(pitch.f0_hz, 1, 0, margin, upperHeight, pitch.max_f0_hz, fg);
   for (let i = 0; i < 3; i++) {
     line(
       pitch.formants_hz,
@@ -109,7 +109,7 @@ function paintPitch(
   }
   ctx.textAlign = "right";
   ctx.fillText("F0", left - 4, margin + 12);
-  ctx.fillText("500 Hz", left - 4, margin + 26);
+  ctx.fillText(`${pitch.max_f0_hz} Hz`, left - 4, margin + 26);
   ctx.fillText("F1–F3", left - 4, margin + upperHeight + 14);
   ctx.fillText("4500 Hz", left - 4, margin + upperHeight + 28);
 }
