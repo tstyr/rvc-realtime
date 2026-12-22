@@ -171,6 +171,7 @@ async fn run(mut socket: WebSocket, app: App) {
     let mut log_after = 0;
     let mut tick = 0u64;
     let mut index_sent = None;
+    let mut idle_since = Instant::now();
     if !send_json(&mut socket, json!({"type":"hello","version":1})).await {
         return;
     }
@@ -185,6 +186,7 @@ async fn run(mut socket: WebSocket, app: App) {
                         last_metrics = 0;
                         audio.request(0);
                         feeds = new;
+                        if feeds.is_empty() { idle_since = Instant::now(); }
                         performance = if feeds.contains(&Feed::Performance) {
                             performance.or_else(|| Some(core.debug_performance_probe()))
                         } else { None };
@@ -202,7 +204,10 @@ async fn run(mut socket: WebSocket, app: App) {
                 _ => break,
             },
             _ = interval.tick() => {
-                if feeds.is_empty() { continue; }
+                if feeds.is_empty() {
+                    if idle_since.elapsed() >= Duration::from_secs(8) { break; }
+                    continue;
+                }
                 tick = tick.wrapping_add(1);
                 let elapsed = started.elapsed().as_millis() as u64;
                 if pending_index.as_ref().is_some_and(JoinHandle::is_finished) {
@@ -279,6 +284,7 @@ async fn run(mut socket: WebSocket, app: App) {
                 if feeds.contains(&Feed::Spectrogram) { mask |= LIVE_SPECTRUM; }
                 if feeds.contains(&Feed::Index) && cached.is_some() && tick.is_multiple_of(5)
                     && ctx.engine.index.is_some() && !ctx.settings.global.passthrough
+                    && ctx.settings.model.as_ref().is_some_and(|model| model.index_ratio > 0.0)
                     && matches!(ctx.engine.backend.as_str(), "cpu" | "directml") { mask |= LIVE_FEATURE; }
                 if let Some(sample) = audio.read(ctx, mask | if cached.is_some() { LIVE_FEATURE } else { 0 }) {
                     let reading = cached.as_ref().zip(sample.feature.as_ref()).and_then(|(idx, feat)| idx.reading(feat));

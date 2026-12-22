@@ -209,10 +209,20 @@ class Workspace {
       const preset = this.state.layout.presets.find((p) => p.name === name);
       if (!preset) return;
       this.watch();
-      for (const id of this.state.opened) await invoke("close_module", { module: id });
-      await this.sync(false);
+      const previous = this.state.opened;
+      for (const id of previous)
+        if (!preset.layout.enabled.includes(id)) await invoke("close_module", { module: id });
       this.save({ ...this.state.layout, ...preset.layout });
-      for (const id of preset.layout.enabled) await this.open(id, lang);
+      for (const id of preset.layout.enabled) {
+        if (previous.includes(id))
+          await invoke("configure_module", {
+            module: id,
+            pinned: preset.layout.options[id].pinned,
+            reset: true,
+            placement: preset.layout.placements[id] ?? null,
+          });
+        else await this.open(id, lang);
+      }
       await this.sync();
     });
   enable = (enabled: boolean) => {

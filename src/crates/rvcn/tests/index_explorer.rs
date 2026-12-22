@@ -56,6 +56,18 @@ fn ivf_projection_and_search_keep_original_distances_and_weights() {
     assert!((view.explained[0] - 1.).abs() < 0.0001);
     assert_eq!(points[3].id, 3);
     assert_eq!(points[3].list, 1);
+    let rows = index.project_rows(0, 4).unwrap();
+    let projection = index.projection().unwrap();
+    let mut source = [0.0; 768];
+    for (point, (id, coordinates)) in points.iter().zip(rows) {
+        source[0] = [0.0, 1.0, 1.0, 10.0][point.row as usize];
+        assert_eq!(point.id, id);
+        for (native, via_basis) in coordinates.iter().zip(projection.project(&source)) {
+            assert!((native - via_basis).abs() < 0.0001);
+        }
+        assert_eq!(coordinates, point.position);
+    }
+    assert!(index.project_rows(3, 2).is_err());
     let exact = index.select(2, false).unwrap();
     assert_eq!(exact.hit_count, 3);
     assert_eq!(exact.hits[0].distance_squared, 0.);

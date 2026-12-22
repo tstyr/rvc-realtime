@@ -1,0 +1,13 @@
+{
+  "identifier": "main",
+  "description": "Main VCClient window and local diagnostic window management",
+  "windows": ["main"],
+  "permissions": [
+    "allow-server-endpoint",
+    "allow-open-external",
+    "allow-open-module",
+    "allow-close-module",
+    "allow-module-windows",
+    "allow-configure-module"
+  ]
+}

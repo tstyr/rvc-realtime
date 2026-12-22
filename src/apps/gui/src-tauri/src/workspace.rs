@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::Mutex};
 use tauri::{
-    AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
 
@@ -55,21 +55,44 @@ fn can_control(window: &WebviewWindow, target: &str) -> Result<(), String> {
     }
 }
 
+fn on_monitor(saved: Placement, monitor: &tauri::window::Monitor) -> bool {
+    let p = monitor.position();
+    let size = monitor.size();
+    let x = i64::from(saved.x) + 40;
+    let y = i64::from(saved.y) + 20;
+    x >= i64::from(p.x)
+        && x < i64::from(p.x) + i64::from(size.width)
+        && y >= i64::from(p.y)
+        && y < i64::from(p.y) + i64::from(size.height)
+}
+
+fn initial(window: &WebviewWindow, module: &str) -> Option<Placement> {
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())?;
+    let index = MODULES.iter().position(|id| *id == module)?;
+    let area = monitor.work_area();
+    let columns = (f64::from(area.size.width) / (480.0 * monitor.scale_factor()))
+        .floor()
+        .clamp(1.0, 4.0) as usize;
+    let rows = MODULES.len().div_ceil(columns);
+    Some(Placement {
+        x: area.position.x + (area.size.width as usize * (index % columns) / columns) as i32,
+        y: area.position.y + (area.size.height as usize * (index / columns) / rows) as i32,
+        width: 480.0,
+        height: (f64::from(area.size.height) / (rows as f64 * monitor.scale_factor()) - 35.0)
+            .clamp(230.0, 420.0),
+    })
+}
+
 fn place(window: &WebviewWindow, saved: Placement) -> Result<(), String> {
     let monitors = window.available_monitors().map_err(|e| e.to_string())?;
     let primary = window.primary_monitor().map_err(|e| e.to_string())?;
     let selected = monitors
         .iter()
-        .find(|monitor| {
-            let p = monitor.position();
-            let size = monitor.size();
-            let x = i64::from(saved.x) + 40;
-            let y = i64::from(saved.y) + 20;
-            x >= i64::from(p.x)
-                && x < i64::from(p.x) + i64::from(size.width)
-                && y >= i64::from(p.y)
-                && y < i64::from(p.y) + i64::from(size.height)
-        })
+        .find(|monitor| on_monitor(saved, monitor))
         .or(primary.as_ref())
         .or(monitors.first());
     let Some(monitor) = selected else {
@@ -140,7 +163,7 @@ pub async fn open_module(
         .initialization_script(&init)
         .build()
         .map_err(|e| e.to_string())?;
-    if let Some(saved) = placement {
+    if let Some(saved) = placement.or_else(|| initial(&window, &module)) {
         let _ = place(&next, saved);
     }
     if let Err(error) = next.show() {
@@ -167,15 +190,15 @@ pub fn configure_module(
     module: String,
     pinned: bool,
     reset: bool,
+    placement: Option<Placement>,
 ) -> Result<(), String> {
     let target = label(&module)?;
     can_control(&window, &target)?;
     if let Some(next) = app.get_webview_window(&target) {
         next.set_always_on_top(pinned).map_err(|e| e.to_string())?;
-        if reset {
-            next.set_size(LogicalSize::new(480.0, 320.0))
-                .map_err(|e| e.to_string())?;
-            next.center().map_err(|e| e.to_string())?;
+        if reset && let Some(saved) = placement.or_else(|| initial(&window, &module)) {
+            next.unminimize().map_err(|e| e.to_string())?;
+            place(&next, saved)?;
         }
     }
     Ok(())
@@ -197,12 +220,20 @@ pub fn module_windows(app: AppHandle, window: WebviewWindow) -> Result<Vec<Modul
                 let position = window.outer_position().ok()?;
                 let scale = window.scale_factor().ok()?;
                 let size = window.inner_size().ok()?.to_logical::<f64>(scale);
-                Some(Placement {
+                let saved = Placement {
                     x: position.x,
                     y: position.y,
                     width: size.width,
                     height: size.height,
-                })
+                };
+                if let Ok(monitors) = window.available_monitors()
+                    && !monitors.is_empty()
+                    && !monitors.iter().any(|monitor| on_monitor(saved, monitor))
+                {
+                    let _ = place(&window, saved);
+                    return None;
+                }
+                Some(saved)
             })();
             Some(ModuleWindow {
                 module: module.into(),
