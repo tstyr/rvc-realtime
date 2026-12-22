@@ -294,6 +294,10 @@ export class VcClient {
     return new WebSocket(this.socketUrl("/ws/debug", query));
   }
 
+  openReplay(): WebSocket {
+    return new WebSocket(this.socketUrl("/ws/replay"));
+  }
+
   private socketUrl(path: string, query = new URLSearchParams()): string {
     if (this.token) query.set("token", this.token);
     const suffix = query.size > 0 ? `?${query}` : "";

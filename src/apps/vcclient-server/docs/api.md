@@ -506,3 +506,12 @@ p50 / p95 / p99 は直近最大 512 ブロックの値で、標本数は `proc_w
 `snapshot` は `block_id` と `channel` に加え、`performance` では `timings`、`buffers` では `queues`、`pitch` では `pitch` を含む。測定前または該当しない値は `null`。`block_id` はその時点の変換済みブロック数で、同じ値のままキューだけ変わる場合もある。`unsampled_blocks` は音声の欠落数とは別の指標。処理時間のパーセンタイルには既存の直近最大 512 ブロックを用いる。採取データに PCM、特徴ベクトル、ファイルパスは含まれない。
 
 `pitch` の各窓は `chunk`（エンジン側のチャンク通番）、`sample_rate`（16000）、`hop_samples`（160）、`rmvpe_first_sample`、`conditioning_first_sample`、`synth_tail_first_sample` と `frames` を持つ。各フレームは `[RMVPE の補間前 Hz, 合成に渡した Hz, 離散ピッチ]`。同じ推定に由来する行を組にして、最新の最大 128 組を返す。2 系列の時刻はそれぞれの開始位置から `hop_samples` ずつ進む。座標はモデル入力の時系列で、初期パディングは負値。無声は 0 Hz。接続後に計測できた新しいブロックを一度ずつ送る。
+
+### WebSocket `/ws/replay`
+
+`debug/capabilities.replay` が true のサーバーで使える。ループバック限定で、採取接続と同じ同時 1 接続の枠を使う。ライブ停止中に選択されたモデルと設定を使う。
+
+1. テキストで `{"sample_rate":48000,"options":{"backend":"directml","pitch_shift":12}}` を送る。レートは 8000〜192000 Hz の 100 の倍数。オプションの `backend`、`pitch_shift`、`index_ratio`、`protect` は省略時に現在値を使用する。
+2. バイナリ 1 メッセージで正規化したモノラル f32 LE の PCM を送る。無効値・空・30 秒超は拒否される。各入力メッセージの待ち時間は 12 秒。
+3. `{"type":"progress","progress":{"input_frames", "processed_frames", "engine_ready"}}` を最大 5 Hz で返す。接続切断で中止する。ジョブ上限は 180 秒で、現在のネイティブ呼び出しが終わった時点でエンジンを解放する。
+4. 成功時に `{"type":"result","manifest":{...}}`、続いて IEEE float 32-bit WAV のバイナリ 1 メッセージを返す。`output_frames` は入力長と公称遅延に対応し、WAV のレートは入力レートと同じ。エラーは `{"type":"error","code":"..."}` を返す。

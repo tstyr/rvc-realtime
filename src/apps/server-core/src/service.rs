@@ -37,6 +37,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod replay;
+pub use replay::{MAX_REPLAY_SECONDS, ReplayOptions, ReplayProgress, ReplayResult};
+
 const DEVICE_RING_FRAMES: usize = (192_000usize * 2).next_power_of_two();
 
 #[derive(Clone, Debug)]
@@ -392,6 +395,7 @@ struct Shared {
     status: Mutex<Status>,
     debug_performance: Arc<AtomicUsize>,
     debug_pitch: Arc<PitchCapture>,
+    replay_active: AtomicBool,
     /// 変換スレッドが反映し終えた世代。
     applied: Mutex<u64>,
     applied_cv: Condvar,
@@ -956,6 +960,7 @@ impl ServerCore {
             status: Mutex::new(status),
             debug_performance: Arc::new(AtomicUsize::new(0)),
             debug_pitch: Arc::new(PitchCapture::default()),
+            replay_active: AtomicBool::new(false),
             applied: Mutex::new(0),
             applied_cv: Condvar::new(),
             shutdown: AtomicBool::new(false),
@@ -1655,6 +1660,12 @@ impl ServerCore {
         }
         // 同時に 2 つ走らせない
         let _one = self.shared.reset_lock.lock().unwrap();
+        if self.shared.replay_active.load(Ordering::Acquire) {
+            return Err(ServerCoreError::new(
+                "conflict",
+                "an offline replay is active",
+            ));
+        }
         let names: Vec<&str> = targets.iter().map(|t| t.name()).collect();
         log_info!("reset", "data reset requested targets={}", names.join(","));
         let settings = targets.contains(&Target::Settings);
@@ -1809,6 +1820,12 @@ impl ServerCore {
             ));
         }
         self.change(|d| {
+            if self.shared.replay_active.load(Ordering::Acquire) {
+                return Err(ServerCoreError::new(
+                    "conflict",
+                    "an offline replay is active",
+                ));
+            }
             if d.model.is_none() {
                 return Err(ServerCoreError::new("conflict", "no model is selected"));
             }
@@ -2052,6 +2069,25 @@ struct EngineKey {
 }
 
 impl EngineKey {
+    fn for_model(d: &Desired, model: &str) -> Self {
+        let (m, g) = (&d.model_settings, &d.global);
+        Self {
+            model: model.to_string(),
+            backend: g.backend.clone(),
+            precision: g.precision.clone(),
+            f0_mode: g.f0_mode.clone(),
+            chunk_ms: m.chunk_ms(),
+            context_ms: m.context_ms(),
+            crossfade_ms: g.effective_crossfade_ms(m.chunk_ms()),
+            sola_ms: g.sola_ms(),
+            threads: g.threads,
+            cpus: g.cpu_affinity.clone(),
+            gpu: g.gpu_device,
+            speaker: (g.backend != "cpu").then_some(m.speaker_id),
+            index: index_in_engine(&g.backend, d.index_rev, m.index_ratio),
+        }
+    }
+
     /// 推論窓の長さ (16 kHz のサンプル数)。HuBERT のコンパイル結果はこの長さごと。
     fn window_samples(&self) -> u32 {
         (self.context_ms + self.chunk_ms + self.crossfade_ms + self.sola_ms) * 16
@@ -2084,6 +2120,52 @@ impl EngineKey {
             && self.gpu == next.gpu
             && (self.same_lengths(next)
                 || (self.precision == next.precision && self.f0_samples() == next.f0_samples()))
+    }
+}
+
+impl Shared {
+    fn engine_config(
+        &self,
+        d: &Desired,
+        key: &EngineKey,
+        cache_dir: Option<PathBuf>,
+    ) -> ServerCoreResult<rvcn::Config> {
+        let o = &self.opts;
+        let s = &d.model_settings;
+        let synth = self.store.model_path(&key.model)?;
+        // The live worker reconciles again if an index was removed after it took its snapshot.
+        let index = if key.index.is_some() {
+            self.store.index_path(&key.model)?
+        } else {
+            None
+        };
+        Ok(rvcn::Config {
+            backend: rvcn::Backend::from_name(&key.backend)
+                .ok_or_else(|| ServerCoreError::invalid("unknown backend"))?,
+            synth,
+            hubert: o.hubert.clone(),
+            rmvpe: o.rmvpe.is_file().then(|| o.rmvpe.clone()),
+            cache_dir,
+            chunk_sec: key.chunk_ms as f64 / 1000.0,
+            context_sec: key.context_ms as f64 / 1000.0,
+            crossfade_sec: key.crossfade_ms as f64 / 1000.0,
+            sola_sec: key.sola_ms as f64 / 1000.0,
+            f0_mode: if key.f0_mode == "full" {
+                rvcn::F0Mode::Full
+            } else {
+                rvcn::F0Mode::Rolling
+            },
+            threads: key.threads,
+            cpus: key.cpus.clone(),
+            device: key.gpu,
+            precision: rvcn::Precision::from_name(&key.precision).unwrap_or_default(),
+            speaker_id: s.speaker_id,
+            pitch_shift: s.pitch_shift as f32,
+            index,
+            index_ratio: s.index_ratio as f32,
+            protect: s.protect as f32,
+            ..rvcn::Config::default()
+        })
     }
 }
 
@@ -2722,79 +2804,22 @@ impl Worker {
         });
     }
 
-    fn engine_key(&self, d: &Desired, model: &str) -> EngineKey {
-        let (m, g) = (&d.model_settings, &d.global);
-        let gpu = g.backend != "cpu";
-        EngineKey {
-            model: model.to_string(),
-            backend: g.backend.clone(),
-            precision: g.precision.clone(),
-            f0_mode: g.f0_mode.clone(),
-            chunk_ms: m.chunk_ms(),
-            context_ms: m.context_ms(),
-            crossfade_ms: g.effective_crossfade_ms(m.chunk_ms()),
-            sola_ms: g.sola_ms(),
-            threads: g.threads,
-            cpus: g.cpu_affinity.clone(),
-            gpu: g.gpu_device,
-            speaker: gpu.then_some(m.speaker_id),
-            index: index_in_engine(&g.backend, d.index_rev, m.index_ratio),
-        }
-    }
-
     fn build_engine(&self, d: &Desired, key: &EngineKey) -> ServerCoreResult<rvcn::Engine> {
         // エンジンは cpu_affinity の先頭をこのスレッドに適用し、ワーカーはこのスレッドの固定を引き継ぐ。
         // 前のエンジンの固定が残ったまま「固定なし」のエンジンを作ると全スレッドが 1 つの CPU に乗ってしまうので、
         // 作る前に必ず起動時の状態へ戻す。
         self.affinity.restore();
         let o = &self.shared.opts;
-        let synth = self.shared.store.model_path(&key.model)?;
-        let s = &d.model_settings;
-        let cache = o
-            .cache_dir
-            .clone()
-            .unwrap_or_else(|| o.data_dir.join("cache"));
-        // 鍵を作ってからここまでの間に index が消されていたら index なしで作る (次の世代の reconcile で揃う)
-        let index = if key.index.is_some() {
-            self.shared.store.index_path(&key.model)?
-        } else {
-            None
-        };
-        if key.backend != "cpu" {
-            std::fs::create_dir_all(&cache)
+        let cache = (key.backend != "cpu").then(|| {
+            o.cache_dir
+                .clone()
+                .unwrap_or_else(|| o.data_dir.join("cache"))
+        });
+        let config = self.shared.engine_config(d, key, cache)?;
+        if let Some(cache) = &config.cache_dir {
+            std::fs::create_dir_all(cache)
                 .map_err(|e| ServerCoreError::io("create cache directory", e))?;
         }
-        let config = rvcn::Config {
-            backend: rvcn::Backend::from_name(&key.backend)
-                .ok_or_else(|| ServerCoreError::invalid("unknown backend"))?,
-            synth,
-            hubert: o.hubert.clone(),
-            rmvpe: o.rmvpe.is_file().then(|| o.rmvpe.clone()),
-            cache_dir: (key.backend != "cpu").then_some(cache),
-            // レートは経路と接続で決まるので、作成後に sync_rates が設定する
-            in_sample_rate: None,
-            out_sample_rate: None,
-            chunk_sec: key.chunk_ms as f64 / 1000.0,
-            context_sec: key.context_ms as f64 / 1000.0,
-            crossfade_sec: key.crossfade_ms as f64 / 1000.0,
-            sola_sec: key.sola_ms as f64 / 1000.0,
-            f0_mode: if key.f0_mode == "full" {
-                rvcn::F0Mode::Full
-            } else {
-                rvcn::F0Mode::Rolling
-            },
-            threads: key.threads,
-            cpus: key.cpus.clone(),
-            spin_us: None,
-            device: key.gpu,
-            precision: rvcn::Precision::from_name(&key.precision).unwrap_or_default(),
-            speaker_id: s.speaker_id,
-            pitch_shift: s.pitch_shift as f32,
-            index,
-            index_ratio: s.index_ratio as f32,
-            protect: s.protect as f32,
-            seed: None,
-        };
         Ok(rvcn::Engine::new(&config)?)
     }
 
@@ -2930,7 +2955,7 @@ impl Worker {
             self.engine = None;
             self.engine_epoch = d.engine_epoch;
         }
-        let key = self.engine_key(&d, &model);
+        let key = EngineKey::for_model(&d, &model);
         let mut rebuilt = false;
         if self.engine.as_ref().is_none_or(|(k, _)| *k != key) {
             // 先に経路を放す (デバイスを空ける)。

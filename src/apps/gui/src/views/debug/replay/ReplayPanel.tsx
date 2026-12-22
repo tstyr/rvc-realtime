@@ -1,0 +1,354 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ReplayManifest, ReplayMessage, ReplayOptions } from "../../../api/debug";
+import { client, useStore } from "../../../store";
+import { saveBlob } from "../export";
+import { debugText } from "../strings";
+
+interface Take {
+  id: number;
+  wav: Blob;
+  manifest: ReplayManifest;
+}
+
+interface Job {
+  worker?: Worker;
+  socket?: WebSocket;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+type Phase = "idle" | "reading" | "building" | "converting";
+
+function ReplayAudio({ file, takes }: { file: File; takes: Take[] }) {
+  const t = debugText(useStore((s) => s.lang));
+  const audio = useRef<HTMLAudioElement>(null);
+  const source = useRef<{ url: string; skip: number; blob: Blob } | null>(null);
+  const setAudio = useCallback((element: HTMLAudioElement | null) => {
+    if (!element) audio.current?.pause();
+    audio.current = element;
+  }, []);
+  useEffect(
+    () => () => {
+      if (source.current) URL.revokeObjectURL(source.current.url);
+    },
+    [],
+  );
+  useEffect(() => {
+    const current = source.current;
+    if (current && current.blob !== file && !takes.some(({ wav }) => wav === current.blob)) {
+      audio.current?.pause();
+      audio.current?.removeAttribute("src");
+      audio.current?.load();
+      URL.revokeObjectURL(current.url);
+      source.current = null;
+    }
+  }, [file, takes]);
+
+  const play = (blob: Blob, skip: number) => {
+    const player = audio.current;
+    if (!player) return;
+    if (source.current?.blob !== blob) {
+      const time = player.ended ? 0 : Math.max(0, player.currentTime - (source.current?.skip ?? 0));
+      player.pause();
+      if (source.current) URL.revokeObjectURL(source.current.url);
+      const url = URL.createObjectURL(blob);
+      source.current = { url, skip, blob };
+      player.src = url;
+      player.currentTime = time + skip;
+    } else if (player.ended) {
+      player.currentTime = skip;
+    }
+    void player.play().catch(() => {});
+  };
+  return (
+    <div className="stack">
+      <div className="row">
+        <button onClick={() => play(file, 0)}>{t.playInput}</button>
+        {takes.map(({ id, wav, manifest }) => (
+          <button key={id} onClick={() => play(wav, manifest.latency_samples / manifest.sample_rate)}>
+            {t.playOutput} {id}
+          </button>
+        ))}
+      </div>
+      <audio ref={setAudio} controls aria-label={t.replayPlayer} />
+    </div>
+  );
+}
+
+const overrides = [
+  { key: "pitch_shift", label: "replayPitch", min: -48, max: 48, step: 0.1 },
+  { key: "index_ratio", label: "replayIndexRatio", min: 0, max: 1, step: 0.01 },
+  { key: "protect", label: "replayProtect", min: 0, max: 0.5, step: 0.01 },
+] as const;
+
+export default function ReplayPanel({ onBack }: { onBack: () => void }) {
+  const t = debugText(useStore((s) => s.lang));
+  const connected = useStore((s) => s.connected);
+  const busy = useStore((s) => s.status?.state === "running" || s.status?.state === "loading");
+  const settings = useStore((s) => s.settings);
+  const [file, setFile] = useState<File | null>(null);
+  const [backend, setBackend] = useState("");
+  const [values, setValues] = useState({ pitch_shift: "", index_ratio: "", protect: "" });
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [error, setError] = useState("");
+  const [percent, setPercent] = useState(0);
+  const [takes, setTakes] = useState<Take[]>([]);
+  const job = useRef<Job | null>(null);
+  const nextId = useRef(1);
+  const clear = useCallback(() => {
+    const current = job.current;
+    job.current = null;
+    clearTimeout(current?.timer);
+    current?.worker?.terminate();
+    current?.socket?.close();
+  }, []);
+
+  const stop = useCallback(() => {
+    clear();
+    setPhase("idle");
+  }, [clear]);
+  useEffect(() => clear, [clear]);
+  useEffect(() => {
+    if ((!connected || busy) && job.current) stop();
+  }, [busy, connected, stop]);
+
+  const start = () => {
+    if (!file || busy || !connected || job.current) return;
+    const options: ReplayOptions = {};
+    if (backend === "cpu" || backend === "directml") options.backend = backend;
+    for (const { key, min, max } of overrides) {
+      if (values[key] === "") continue;
+      const value = Number(values[key]);
+      if (!Number.isFinite(value) || value < min || value > max) {
+        setError("invalid_argument");
+        return;
+      }
+      options[key] = value;
+    }
+    const current: Job = {};
+    job.current = current;
+    setError("");
+    setPercent(0);
+    setPhase("reading");
+    const fail = (code: string) => {
+      if (job.current !== current) return;
+      stop();
+      setError(code);
+    };
+    current.timer = setTimeout(() => fail("timeout"), 205_000);
+    try {
+      const worker = new Worker(new URL("./replayInput.worker.ts", import.meta.url), { type: "module" });
+      current.worker = worker;
+      worker.onerror = () => fail("wave");
+      worker.onmessage = ({ data }: MessageEvent<{ rate: number; pcm: ArrayBuffer } | { error: string }>) => {
+        if (job.current !== current) return;
+        worker.terminate();
+        current.worker = undefined;
+        if ("error" in data) {
+          fail(data.error);
+          return;
+        }
+        let socket: WebSocket;
+        try {
+          socket = client.openReplay();
+        } catch {
+          fail("network");
+          return;
+        }
+        current.socket = socket;
+        setPhase("building");
+        let manifest: ReplayManifest | undefined;
+        socket.onopen = () => {
+          if (job.current !== current) return;
+          socket.send(JSON.stringify({ sample_rate: data.rate, options }));
+          socket.send(data.pcm);
+        };
+        socket.onmessage = ({ data: reply }) => {
+          if (job.current !== current) return;
+          if (reply instanceof Blob) {
+            if (!manifest || reply.size !== 56 + 4 * manifest.output_frames) {
+              fail("network");
+              return;
+            }
+            const take = {
+              id: nextId.current++,
+              wav: reply.slice(0, reply.size, "audio/wav"),
+              manifest,
+            };
+            stop();
+            setTakes((previous) => [...previous.slice(-1), take]);
+            return;
+          }
+          try {
+            const message = JSON.parse(String(reply)) as ReplayMessage;
+            if (message.type === "error") fail(message.code);
+            else if (message.type === "result" && message.manifest.schema_version === 1)
+              manifest = message.manifest;
+            else if (message.type === "progress" && message.progress.engine_ready) {
+              setPhase("converting");
+              setPercent(
+                Math.floor((100 * message.progress.processed_frames) / message.progress.input_frames),
+              );
+            }
+          } catch {
+            fail("network");
+          }
+        };
+        socket.onerror = () => fail("network");
+        socket.onclose = () => fail("network");
+      };
+      worker.postMessage(file);
+    } catch {
+      fail("wave");
+    }
+  };
+
+  const active = phase !== "idle";
+  const errorText =
+    error === "wave"
+      ? t.invalidWave
+      : error === "timeout"
+        ? t.replayTimeout
+        : error === "conflict" || error === "network"
+          ? t.replayConflict
+          : error === "unsupported"
+            ? t.replayUnsupported
+            : error === "invalid_argument"
+              ? t.replayInvalid
+              : t.replayFailed;
+
+  return (
+    <section className="stack">
+      <div className="row">
+        <button onClick={onBack}>{t.back}</button>
+        <button
+          disabled={!file || !settings?.model_id || !connected || busy || active}
+          onClick={start}
+          data-testid="replay-start"
+        >
+          {t.replayRun}
+        </button>
+        {active ? <button onClick={stop}>{t.replayCancel}</button> : null}
+      </div>
+      <p className="muted">{t.replayLimits}</p>
+      {busy ? <p className="notice">{t.replayStopLive}</p> : null}
+      {!settings?.model_id ? <p className="muted">{t.replaySelectModel}</p> : null}
+      <label className="debug-file">
+        <span>{t.raw}</span>
+        <input
+          type="file"
+          accept=".wav,audio/wav"
+          disabled={active}
+          data-testid="replay-file"
+          onChange={(e) => {
+            setFile(e.target.files?.item(0) ?? null);
+            setTakes([]);
+            nextId.current = 1;
+            setError("");
+          }}
+        />
+      </label>
+      <div className="row">
+        <label>
+          {t.replayBackend}{" "}
+          <select
+            value={backend}
+            onChange={(e) => setBackend(e.target.value)}
+            disabled={active}
+            data-testid="replay-backend"
+          >
+            <option value="">
+              {t.replaySaved} ({settings?.global.backend ?? t.none})
+            </option>
+            <option value="cpu">CPU</option>
+            <option value="directml">DirectML</option>
+          </select>
+        </label>
+        {overrides.map(({ key, label, min, max, step }) => (
+          <label key={key}>
+            {t[label]}{" "}
+            <input
+              type="number"
+              min={min}
+              max={max}
+              step={step}
+              value={values[key]}
+              disabled={active}
+              placeholder={String(settings?.model?.[key] ?? t.none)}
+              data-testid={`replay-${key}`}
+              onChange={(e) => setValues({ ...values, [key]: e.target.value })}
+            />
+          </label>
+        ))}
+      </div>
+      {active ? (
+        <div className="row" role="status">
+          <span>
+            {phase === "reading"
+              ? t.replayReading
+              : phase === "building"
+                ? t.replayBuilding
+                : t.replayConverting}
+          </span>
+          {phase === "converting" ? <progress value={percent} max={100} /> : null}
+        </div>
+      ) : null}
+      {error ? (
+        <p className="notice error" role="alert">
+          {errorText}
+        </p>
+      ) : null}
+      {file && takes.length ? (
+        <>
+          <ReplayAudio file={file} takes={takes} />
+          <p className="muted">{t.replayPlayback}</p>
+          {takes.map(({ id, wav, manifest }) => (
+            <section key={id} className="stack" data-testid="replay-take">
+              <h3>
+                {t.replayTake} {id}
+              </h3>
+              <p>
+                {manifest.description} · {manifest.sample_rate} Hz ·{" "}
+                {(manifest.output_frames / manifest.sample_rate).toFixed(2)} s
+              </p>
+              <div className="row muted" data-testid="replay-take-settings">
+                <span>
+                  {t.replayPitch}{" "}
+                  {manifest.has_f0 ? (manifest.settings.model?.pitch_shift ?? t.none) : t.none}
+                </span>
+                <span>
+                  {t.replayIndexRatio}{" "}
+                  {manifest.index_revision !== null
+                    ? (manifest.settings.model?.index_ratio ?? t.none)
+                    : t.none}
+                </span>
+                <span>
+                  {t.replayProtect}{" "}
+                  {manifest.has_f0 && manifest.index_revision !== null
+                    ? (manifest.settings.model?.protect ?? t.none)
+                    : t.none}
+                </span>
+              </div>
+              <p className="muted">
+                {t.buildTime} {manifest.build_ms.toFixed(1)} ms · {t.replayTotalProcessing}{" "}
+                {manifest.process_ms.toFixed(1)} ms
+              </p>
+              <div className="row">
+                <button onClick={() => saveBlob(wav, `rvc-replay-${id}.wav`)}>{t.replaySaveWav}</button>
+                <button
+                  onClick={() =>
+                    saveBlob(
+                      new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" }),
+                      `rvc-replay-${id}.json`,
+                    )
+                  }
+                >
+                  {t.saveJson}
+                </button>
+              </div>
+            </section>
+          ))}
+        </>
+      ) : null}
+    </section>
+  );
+}

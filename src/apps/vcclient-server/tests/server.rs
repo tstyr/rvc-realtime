@@ -234,6 +234,7 @@ async fn debug_capabilities_require_auth_and_stopped_capture_is_rejected() {
     .await;
     assert_eq!(authorized.0, 200);
     assert_eq!(json_of(&authorized)["schema_version"], 1);
+    assert_eq!(json_of(&authorized)["replay"], true);
     assert_eq!(
         json_of(&authorized)["channels"],
         json!(["performance", "buffers", "pitch"])
@@ -247,6 +248,65 @@ async fn debug_capabilities_require_auth_and_stopped_capture_is_rejected() {
         result,
         Err(tungstenite::Error::Http(response)) if response.status().as_u16() == 409
     ));
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replay_requires_auth_valid_audio_and_a_selected_model() {
+    let server = Server::start(
+        "debug-replay",
+        &data_dir("no-replay-models"),
+        ServerConfig {
+            token: Some("debug-test-token".into()),
+            ..Default::default()
+        },
+    )
+    .await;
+    let url = format!("ws://{}/ws/replay", server.addr);
+    let denied = tokio_tungstenite::connect_async(&url).await;
+    assert!(matches!(denied, Err(tungstenite::Error::Http(r)) if r.status().as_u16() == 401));
+    let authorized = format!("{url}?token=debug-test-token");
+    let mut origin = authorized.clone().into_client_request().unwrap();
+    origin
+        .headers_mut()
+        .insert("Origin", "https://example.invalid".parse().unwrap());
+    let denied = tokio_tungstenite::connect_async(origin).await;
+    assert!(matches!(denied, Err(tungstenite::Error::Http(r)) if r.status().as_u16() == 403));
+    let (mut socket, _) = tokio_tungstenite::connect_async(&authorized).await.unwrap();
+    let busy = tokio_tungstenite::connect_async(&authorized).await;
+    assert!(matches!(busy, Err(tungstenite::Error::Http(r)) if r.status().as_u16() == 409));
+    socket
+        .send(Message::Text(
+            r#"{"sample_rate":22050,"options":{}}"#.into(),
+        ))
+        .await
+        .unwrap();
+    let reply = socket.next().await.unwrap().unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(reply.to_text().unwrap()).unwrap()["code"],
+        "invalid_argument"
+    );
+    let _ = socket.next().await;
+    let (mut socket, _) = tokio_tungstenite::connect_async(&authorized).await.unwrap();
+    socket
+        .send(Message::Text(
+            r#"{"sample_rate":48000,"options":{}}"#.into(),
+        ))
+        .await
+        .unwrap();
+    socket.send(Message::Binary(vec![0; 256])).await.unwrap();
+    let code = tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(Ok(Message::Text(text))) = socket.next().await {
+            let response = serde_json::from_str::<Value>(&text).unwrap();
+            if response["type"] == "error" {
+                return response["code"].clone();
+            }
+        }
+        Value::Null
+    })
+    .await
+    .unwrap();
+    assert_eq!(code, "conflict");
     server.shutdown().await;
 }
 
