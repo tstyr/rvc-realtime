@@ -484,6 +484,31 @@ progress {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+.debug-plot {
+  width: 100%;
+  height: 150px;
+  background: var(--app-surface);
+  border: 1px solid var(--app-outline);
+  border-radius: 8px;
+}
+.debug-legend,
+.debug-events {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.debug-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.debug-legend li > span {
+  display: inline-block;
+  width: 18px;
+  margin-inline-end: 7px;
+  border-top-width: 2px;
+  vertical-align: middle;
+}
 .edit-row {
   display: grid;
   /* 左の列は、中のボタン (「アイコンを変更」など) の幅に合わせる (最小 96px) */

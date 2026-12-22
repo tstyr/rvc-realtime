@@ -7,7 +7,10 @@
 //! この層は、入力レートのまま 1 チャンク分ずつエンジンに渡し、返ってきた出力レートの音声をそのまま出力先へ渡す。
 use crate::{
     cache,
-    debug::{DebugChannel, DebugContext, DebugMetrics, DebugQueues, DebugSnapshot, DebugTimings},
+    debug::{
+        DebugChannel, DebugContext, DebugMetrics, DebugPerformanceProbe, DebugQueues,
+        DebugRingOccupancy, DebugSnapshot, DebugStages, DebugTimings,
+    },
     device::{self, AudioShared, Capture, Render},
     error::{ServerCoreError, ServerCoreResult},
     logging::Burst,
@@ -28,11 +31,13 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
+
+const DEVICE_RING_FRAMES: usize = (192_000usize * 2).next_power_of_two();
 
 #[derive(Clone, Debug)]
 pub struct ServerCoreOptions {
@@ -221,6 +226,8 @@ pub struct Status {
     pub input_device: Option<String>,
     pub output_device: Option<String>,
     pub perf: PerfStatus,
+    #[serde(skip)]
+    debug_stages: Option<DebugStages>,
     /// 直近ブロックのピーク (dBFS、無音は -120)。
     pub input_level_db: f32,
     pub output_level_db: f32,
@@ -383,6 +390,7 @@ struct Shared {
     desired: Mutex<Desired>,
     wake: Condvar,
     status: Mutex<Status>,
+    debug_performance: Arc<AtomicUsize>,
     /// 変換スレッドが反映し終えた世代。
     applied: Mutex<u64>,
     applied_cv: Condvar,
@@ -893,6 +901,7 @@ impl ServerCore {
             input_device: None,
             output_device: None,
             perf: PerfStatus::default(),
+            debug_stages: None,
             input_level_db: -120.0,
             output_level_db: -120.0,
             noise_gate_open: None,
@@ -944,6 +953,7 @@ impl ServerCore {
             }),
             wake: Condvar::new(),
             status: Mutex::new(status),
+            debug_performance: Arc::new(AtomicUsize::new(0)),
             applied: Mutex::new(0),
             applied_cv: Condvar::new(),
             shutdown: AtomicBool::new(false),
@@ -1842,6 +1852,7 @@ impl ServerCore {
             },
             index_revision: desired.index_rev,
             stream_generation: status.stream_generation,
+            first_block: status.perf.blocks,
             input: status.route.input,
             output: status.route.output,
             generation: desired.generation,
@@ -1861,6 +1872,12 @@ impl ServerCore {
         } else {
             None
         }
+    }
+
+    pub fn debug_performance_probe(&self) -> DebugPerformanceProbe {
+        let observers = self.shared.debug_performance.clone();
+        observers.fetch_add(1, Ordering::Relaxed);
+        DebugPerformanceProbe(observers)
     }
 
     /// Capture one channel for the same configuration and stream. None ends the capture.
@@ -1894,13 +1911,23 @@ impl ServerCore {
                     p95_ms: perf.proc_ms_p95,
                     p99_ms: perf.proc_ms_p99,
                     max_ms: perf.proc_ms_max,
-                    index_ms: (perf.index_ms_last > 0.0).then_some(perf.index_ms_last),
-                    resample_ms: perf.resample_ms_last,
+                    index_ms: (!context.settings.global.passthrough && perf.index_ms_last > 0.0)
+                        .then_some(perf.index_ms_last),
+                    resample_ms: (!context.settings.global.passthrough)
+                        .then_some(perf.resample_ms_last),
                     deadline_misses: perf.deadline_misses,
+                    stages: status
+                        .debug_stages
+                        .filter(|_| perf.blocks > context.first_block),
                 }),
             },
             DebugChannel::Buffers => {
                 let input = port.as_ref().filter(|_| context.input == InputKind::Ws);
+                let occupancy = |ms: f64, rate: u32| DebugRingOccupancy {
+                    frames: (ms * f64::from(rate) / 1000.0).round() as usize,
+                    capacity_frames: DEVICE_RING_FRAMES,
+                    sample_rate: rate,
+                };
                 DebugMetrics::Buffers {
                     queues: DebugQueues {
                         device_input_ms: device_input.then_some(perf.input_queue_ms),
@@ -1912,6 +1939,11 @@ impl ServerCore {
                         device_output_underruns: device_output.then_some(perf.device_out_underruns),
                         monitor_underruns: monitor.then_some(perf.monitor_underruns),
                         monitor_overruns: monitor.then_some(perf.monitor_overruns),
+                        device_input: device_input
+                            .then(|| occupancy(perf.input_queue_ms, context.engine.in_sample_rate)),
+                        device_output: device_output.then(|| {
+                            occupancy(perf.output_queue_ms, context.engine.out_sample_rate)
+                        }),
                     },
                 }
             }
@@ -2488,7 +2520,7 @@ impl Worker {
             return;
         }
         let audio = Arc::new(AudioShared::new(self.desired.global.monitor_gain_db as f32));
-        let (producer, consumer) = ring::ring(192_000 * 2);
+        let (producer, consumer) = ring::ring(DEVICE_RING_FRAMES);
         // 主の経路と同じ理由で、デバイスを開く間だけ起動時の CPU 割り当てに戻す
         let pinned = Affinity::capture();
         self.affinity.restore();
@@ -2750,8 +2782,8 @@ impl Worker {
         let want_mic = route.input == InputKind::Mic;
         let want_spk = route.output == OutputKind::Speaker;
         // リングは 2 秒分 (滞留の上限は設定側で別に管理する)。デバイスのレートは開くまで分からないので、上限の 192 kHz で取る
-        let (in_prod, in_cons) = ring::ring(if want_mic { 192_000 * 2 } else { 16 });
-        let (out_prod, out_cons) = ring::ring(if want_spk { 192_000 * 2 } else { 16 });
+        let (in_prod, in_cons) = ring::ring(if want_mic { DEVICE_RING_FRAMES } else { 16 });
+        let (out_prod, out_cons) = ring::ring(if want_spk { DEVICE_RING_FRAMES } else { 16 });
         let in_name = route
             .input_device
             .clone()
@@ -3071,6 +3103,7 @@ impl Worker {
                         s.input_device = in_dev;
                         s.output_device = out_dev;
                         s.perf = PerfStatus::default();
+                        s.debug_stages = None;
                         s.stream_generation = s.stream_generation.wrapping_add(1);
                     });
                 }
@@ -3272,11 +3305,15 @@ impl Worker {
         let in_db = level_db(&self.buf_in);
         // ノイズゲート: 入力ゲインの後、変換 (と素通し) の前。メーターの値はゲート前の入力。
         let gate_db = s.noise_gate.then_some(s.noise_gate_db as f32);
+        let debug_timing = self.shared.debug_performance.load(Ordering::Relaxed) != 0;
+        let gate_start = (debug_timing && gate_db.is_some()).then(Instant::now);
         self.gate.set_rates(self.rates.0, self.rates.1);
         self.gate.process_input(&mut self.buf_in, gate_db);
+        let input_gate_ms = gate_start.map(|start| start.elapsed().as_secs_f64() * 1000.0);
         let mut block = std::mem::take(&mut self.buf_out);
         block.clear();
         let mut error = None;
+        let mut core_times = None;
         if passthrough {
             if let Some(p) = self.pass.as_mut() {
                 p.process(&self.buf_in, &mut block);
@@ -3289,6 +3326,9 @@ impl Worker {
             }
             self.perf.index_ms_last = engine.index_ms();
             self.perf.resample_ms_last = engine.resample_ms();
+            if debug_timing && engine.info().backend == rvcn::Backend::Cpu {
+                core_times = Some((engine.times(), engine.info().has_f0));
+            }
         }
         if let Some(e) = error {
             self.buf_out = block;
@@ -3305,7 +3345,11 @@ impl Worker {
             })
             .unwrap_or(0)
             .max(chunk_ms);
+        let gate_start = input_gate_ms.map(|_| Instant::now());
         self.gate.process_output(&mut block, mute_after_ms);
+        let gate_ms = gate_start
+            .zip(input_gate_ms)
+            .map(|(start, input_ms)| input_ms + start.elapsed().as_secs_f64() * 1000.0);
         // モニタには、出力ゲインを掛ける前の音声を渡す (モニタの音量は monitor_gain_db だけで決まる)
         let out_rate = self.rates.1;
         let t_monitor = Instant::now();
@@ -3336,10 +3380,9 @@ impl Worker {
         let mut sorted = self.times.clone();
         sorted.sort_by(|a, b| a.total_cmp(b));
         self.perf.proc_window_blocks = sorted.len();
-        self.perf.proc_ms_p50 = sorted[sorted.len() / 2];
-        self.perf.proc_ms_p95 = sorted[(sorted.len() * 95 / 100).min(sorted.len() - 1)];
-        self.perf.proc_ms_p99 =
-            sorted[((sorted.len() as f64 * 0.99) as usize).min(sorted.len() - 1)];
+        self.perf.proc_ms_p50 = processing_percentile(&sorted, 50);
+        self.perf.proc_ms_p95 = processing_percentile(&sorted, 95);
+        self.perf.proc_ms_p99 = processing_percentile(&sorted, 99);
         self.perf.proc_ms_max = self.perf.proc_ms_max.max(ms);
         if let Some(io) = &self.io {
             self.perf.device_in_overruns = io.audio.in_overruns.load(Ordering::Relaxed);
@@ -3358,6 +3401,19 @@ impl Worker {
         // レベルと計測は毎ブロック更新するが、revision は 4 ブロックに 1 回だけ進める (通知を間引く)
         let mut st = self.shared.status.lock().unwrap();
         st.perf = perf;
+        st.debug_stages = debug_timing.then(|| DebugStages {
+            noise_gate_ms: gate_ms,
+            hubert_ms: core_times
+                .map(|(times, _)| times.hubert_ms)
+                .filter(|ms| *ms > 0.0),
+            f0_ms: core_times
+                .filter(|(_, has_f0)| *has_f0)
+                .map(|(times, _)| times.f0_ms)
+                .filter(|ms| *ms > 0.0),
+            synth_ms: core_times
+                .map(|(times, _)| times.synth_ms)
+                .filter(|ms| *ms > 0.0),
+        });
         st.input_level_db = in_db;
         st.output_level_db = out_db;
         st.noise_gate_open = gate_db.map(|_| self.gate.is_open());
@@ -3444,5 +3500,24 @@ impl Worker {
         self.monitor = None;
         self.engine = None;
         self.sleep = None;
+    }
+}
+
+/// Index the sorted, nonempty processing window using the status API's existing convention.
+fn processing_percentile(sorted: &[f64], percentile: usize) -> f64 {
+    sorted[(sorted.len() * percentile / 100).min(sorted.len() - 1)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::processing_percentile;
+
+    #[test]
+    fn processing_window_reports_order_statistics() {
+        let values: Vec<_> = (1..=512).map(f64::from).collect();
+        assert_eq!(processing_percentile(&values, 50), 257.0);
+        assert_eq!(processing_percentile(&values, 95), 487.0);
+        assert_eq!(processing_percentile(&values, 99), 507.0);
+        assert_eq!(processing_percentile(&[11.5], 95), 11.5);
     }
 }

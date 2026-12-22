@@ -119,6 +119,8 @@ async fn run(
     channel: DebugChannel,
     id: u64,
 ) {
+    let _timing_probe = matches!(channel, DebugChannel::Performance)
+        .then(|| app.server_core.debug_performance_probe());
     let start = Instant::now();
     let started = json!({
         "type": "started",
