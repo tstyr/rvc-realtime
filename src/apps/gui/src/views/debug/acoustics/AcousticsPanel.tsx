@@ -202,7 +202,11 @@ export default function AcousticsPanel({
                 setState("idle");
               }}
             />
-            {files[role] && <span className="muted">{files[role]?.name}</span>}
+            {files[role] && files[role] === initialFiles?.[role] && (
+              <span className="muted">
+                {t.acousticReplaySource} · {files[role]?.name}
+              </span>
+            )}
           </label>
         ))}
       </div>

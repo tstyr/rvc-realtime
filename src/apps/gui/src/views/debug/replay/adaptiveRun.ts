@@ -1,11 +1,22 @@
 import type { ReplayManifest, ReplayMessage, ReplayOptions } from "../../../api/debug";
 import { client } from "../../../store";
-import type { AdaptiveWorkerReply, AdaptiveWorkerRequest } from "./adaptive.worker";
-import { ADAPTIVE_VERSION, COARSE_SHIFTS, recommend, type TrialMetrics } from "./adaptiveMetrics";
+import type { AdaptiveSource, AdaptiveWorkerReply, AdaptiveWorkerRequest } from "./adaptive.worker";
+import {
+  ADAPTIVE_VERSION,
+  COARSE_SHIFTS,
+  MAX_HOLDOUT_TRIALS,
+  calibrationCandidates,
+  recommend,
+  type TrialMetrics,
+} from "./adaptiveMetrics";
 
-export interface MeasuredTake {
+interface ReplayAudioTake {
   manifest: ReplayManifest;
   wav: Blob;
+}
+
+export interface MeasuredTake extends ReplayAudioTake {
+  holdout?: ReplayAudioTake;
   metrics: TrialMetrics;
 }
 
@@ -111,39 +122,49 @@ function convert(
 
 export async function runAdaptive(
   file: File,
+  holdout: File | undefined,
   options: ReplayOptions,
   signal: AbortSignal,
-  progress: (index: number, shift: number, percent: number) => void,
+  progress: (source: AdaptiveSource, index: number, shift: number, percent: number) => void,
   onTake: (take: MeasuredTake) => void,
 ) {
   const worker = new Worker(new URL("./adaptive.worker.ts", import.meta.url), { type: "module" });
   const guard = AbortSignal.any([signal, AbortSignal.timeout(300_000)]);
   try {
-    const input = await workerRequest(worker, { file }, guard);
-    if (!("pcm" in input)) throw new Error("wave");
+    const inputs = await workerRequest(worker, { file, holdout }, guard);
+    if (!("calibration" in inputs)) throw new Error("wave");
+    const effective = { ...options };
+    delete effective.capture_f0;
+    delete effective.capture_processed;
+    delete effective.capture_layer;
     const candidates = [...COARSE_SHIFTS];
     const takes: MeasuredTake[] = [];
-    for (const [index, shift] of candidates.entries()) {
-      progress(index + 1, shift, 0);
+    let ordinal = 0;
+    const runTrial = async (source: AdaptiveSource, shift: number, reference?: ReplayManifest) => {
+      const input = inputs[source];
+      if (!input) throw new Error("wave");
+      const index = ++ordinal;
+      progress(source, index, shift, 0);
       const { wav, result } = await convert(
         input.rate,
         input.pcm,
-        { ...options, formant_shift: shift, capture_features: true },
+        { ...effective, formant_shift: shift, capture_features: true },
         guard,
-        (percent) => progress(index + 1, shift, percent),
+        (percent) => progress(source, index, shift, percent),
       );
       const { manifest, features } = result;
       const base = takes[0]?.manifest;
       if (
         manifest.formant_shift !== shift ||
-        (base &&
-          (base.input_pcm_sha256 !== manifest.input_pcm_sha256 || profileKey(base) !== profileKey(manifest)))
+        (base && profileKey(base) !== profileKey(manifest)) ||
+        (reference && reference.input_pcm_sha256 !== manifest.input_pcm_sha256)
       ) {
         throw new Error("changed");
       }
       const reply = await workerRequest(
         worker,
         {
+          source,
           wav,
           manifest,
           pitch: manifest.has_f0 ? (manifest.settings.model?.pitch_shift ?? 0) : 0,
@@ -151,18 +172,58 @@ export async function runAdaptive(
         },
         guard,
       );
-      if (!("metrics" in reply)) throw new Error("measure");
-      const take = { wav, manifest, metrics: reply.metrics };
+      if (!("window" in reply)) throw new Error("measure");
+      return { wav, manifest, measurement: reply };
+    };
+    const rounds = () => takes.map(({ metrics }) => metrics);
+    for (const [index, shift] of candidates.entries()) {
+      const { wav, manifest, measurement } = await runTrial("calibration", shift, takes[0]?.manifest);
+      const take = {
+        wav,
+        manifest,
+        metrics: {
+          shift,
+          calibration: measurement.window,
+          holdout: measurement.splitHoldout,
+          rtf: measurement.rtf,
+        },
+      };
       takes.push(take);
       onTake(take);
       if (index + 1 === COARSE_SHIFTS.length) {
-        const best = recommend(takes.map(({ metrics }) => metrics));
-        if (best !== null && best !== 0) {
+        const best = calibrationCandidates(rounds())[0]?.shift;
+        if (best !== undefined) {
           candidates.push(...[best - 0.5, best + 0.5].filter((next) => Math.abs(next) <= 3));
         }
       }
     }
-    return recommend(takes.map(({ metrics }) => metrics));
+    if (inputs.holdout) {
+      const shortlist = [
+        0,
+        ...calibrationCandidates(rounds(), true)
+          .slice(0, MAX_HOLDOUT_TRIALS - 1)
+          .map(({ shift }) => shift),
+      ];
+      let reference: ReplayManifest | undefined;
+      for (const shift of shortlist) {
+        const { wav, manifest, measurement } = await runTrial("holdout", shift, reference);
+        reference ??= manifest;
+        const index = takes.findIndex(({ metrics }) => metrics.shift === shift);
+        const calibration = takes[index]!;
+        const checked = {
+          ...calibration,
+          holdout: { wav, manifest },
+          metrics: {
+            ...calibration.metrics,
+            holdout: measurement.window,
+            holdout_rtf: measurement.rtf,
+          },
+        };
+        takes[index] = checked;
+        onTake(checked);
+      }
+    }
+    return recommend(rounds());
   } catch (error) {
     if (guard.aborted && !signal.aborted) throw new Error("timeout");
     throw error;
