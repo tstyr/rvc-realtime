@@ -290,6 +290,26 @@ RVCN_API int rvcn_stream_get_position(const rvcn_stream* s, rvcn_stream_position
  * the initial padding. This does not run RMVPE again, change the graph, or issue a GPU readback.
  * Before the first successful chunk or after reset, frame_count is zero. */
 RVCN_API int rvcn_stream_get_f0_snapshot(const rvcn_stream* s, rvcn_f0_snapshot* snapshot);
+
+typedef struct rvcn_feature_snapshot {
+  uint32_t struct_size;
+  uint32_t valid;
+  uint32_t index_active;
+  uint32_t hit_count;
+  int64_t chunk;
+  int64_t input_sample;       /* 16 kHz coordinate of the selected 10 ms synthesis frame */
+  int64_t source_sample;      /* 16 kHz coordinate of its original 20 ms HuBERT frame */
+  double index_ms;
+  float input[768];
+  float mixed[768];
+  float protected_phone[768];
+  int64_t hit_ids[8];
+  float hit_distances[8];
+  float hit_weights[8];
+} rvcn_feature_snapshot;
+/* Copy one representative frame from the successfully converted window. CPU and DirectML with an
+ * active index support this operation. No extra GPU graph, inference or readback is performed. */
+RVCN_API int rvcn_stream_get_feature_snapshot(const rvcn_stream* s, rvcn_feature_snapshot* snapshot);
 /* Clears everything that depends on past audio: buffered input, pending output, both converters, the window, the F0
  * history, the crossfade tail and the counters (use when the input source changes).  Settings are kept. */
 RVCN_API int rvcn_stream_reset(rvcn_stream* s);

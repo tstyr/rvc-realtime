@@ -527,6 +527,7 @@ class IndexMixer {
 
   const FeatureIndex::Hit* last_hits() const { return hits_.data(); }
   const float* last_queries() const { return q_.data(); }
+  const float* last_mix() const { return mix_.data(); }
   int queries() const { return nq_; }
   int first_frame() const { return s0_; }
 

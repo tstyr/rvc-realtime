@@ -255,6 +255,33 @@ pub struct Times {
 #[derive(Clone, Debug, Default)]
 pub struct F0Snapshot(sys::rvcn_f0_snapshot);
 
+#[repr(C)]
+pub struct FeatureSnapshot {
+    struct_size: u32,
+    pub valid: u32,
+    pub index_active: u32,
+    pub hit_count: u32,
+    pub chunk: i64,
+    pub input_sample: i64,
+    pub source_sample: i64,
+    pub index_ms: f64,
+    pub input: [f32; 768],
+    pub mixed: [f32; 768],
+    pub protected_phone: [f32; 768],
+    pub hit_ids: [i64; 8],
+    pub hit_distances: [f32; 8],
+    pub hit_weights: [f32; 8],
+}
+
+impl Default for FeatureSnapshot {
+    fn default() -> Self {
+        // All fields are integer or floating-point values for which all-zero is initialized.
+        let mut snapshot: Self = unsafe { std::mem::zeroed() };
+        snapshot.struct_size = std::mem::size_of::<Self>() as u32;
+        snapshot
+    }
+}
+
 impl F0Snapshot {
     pub fn frames(&self) -> &[sys::rvcn_f0_frame] {
         let count = (self.0.frame_count as usize).min(self.0.frames.len());
@@ -905,6 +932,11 @@ impl Engine {
     pub fn f0_snapshot(&self, snapshot: &mut F0Snapshot) -> Result<()> {
         // SAFETY: this stream is live and snapshot owns a correctly sized writable C buffer.
         check(unsafe { sys::rvcn_stream_get_f0_snapshot(self.raw.as_ptr(), &mut snapshot.0) })
+    }
+
+    pub fn feature_snapshot(&self, snapshot: &mut FeatureSnapshot) -> Result<()> {
+        // SAFETY: both pointers are valid for this synchronous call.
+        check(unsafe { sys::rvcn_stream_get_feature_snapshot(self.raw.as_ptr(), snapshot) })
     }
 }
 

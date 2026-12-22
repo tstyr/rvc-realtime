@@ -27,6 +27,7 @@
 #include "rvcn/file_id.hpp"
 #include "rvcn/rvcn.h"
 #include "rvcn_f0_snapshot.hpp"
+#include "rvcn_feature_snapshot.hpp"
 
 namespace {
 using namespace rvcn;
@@ -118,6 +119,19 @@ void rvcn_directml_copy_f0(const void* self, int64_t window_start, rvcn_f0_snaps
                              pipe.opt.f0_mode == rvcn::F0Mode::Rolling, pipe.last_pitchf(),
                              [&](int i) { return pipe.last_f0_raw()[i]; },
                              [&](int i) { return pipe.last_coarse()[i]; });
+}
+
+bool rvcn_directml_copy_features(const void* self, int64_t window_start, rvcn_feature_snapshot& out) {
+  const auto& backend = *static_cast<const DirectmlBackend*>(self);
+  const auto& pipe = *backend.sp;
+  const float* phone = backend.be->retained_index_phone();
+  if (!pipe.index_mode) return false;
+  if (!phone) return true;
+  const int frame = std::min(pipe.T - 1, pipe.opt.skip_head + pipe.opt.block_samples / 320);
+  const int source = std::min(frame / 2, pipe.hubert_frames - 1);
+  rvcn::debug::copy_features(out, window_start, frame, source, pipe.mixer, nullptr,
+                             [&](int d) { return phone[size_t(d) * pipe.T + frame]; });
+  return true;
 }
 
 extern "C" int rvcn_directml_create(const rvcn_backend_params* p, rvcn_backend_instance* out, char* err, size_t errn) {

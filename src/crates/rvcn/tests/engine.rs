@@ -135,6 +135,12 @@ fn stream_is_deterministic_and_resets() {
         assert_eq!(out.len(), info.chunk_out_samples);
         first.extend_from_slice(out);
     }
+    let mut feature = rvcn::FeatureSnapshot::default();
+    e.feature_snapshot(&mut feature).unwrap();
+    assert_eq!(feature.valid, 1);
+    assert_eq!(feature.index_active, 0);
+    assert!(feature.input.iter().any(|value| *value != 0.0));
+    assert_eq!(feature.input, feature.protected_phone);
     assert!(first.iter().all(|v| v.is_finite()) && first.iter().any(|v| v.abs() > 1e-4));
     assert_eq!(e.times().calls, 4);
     let p = e.position();

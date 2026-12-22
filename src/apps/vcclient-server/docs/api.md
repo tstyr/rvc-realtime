@@ -518,6 +518,8 @@ p50 / p95 / p99 は直近最大 512 ブロックの値で、標本数は `proc_w
 
 F0 採取未指定・F0 なし・有効フレームなしの場合は `f0_trace` が `null`。取得した場合は `schema_version: 1`、`kind: "replay_f0"`、`sample_rate: 16000`、`hop_samples: 160`、`wave_sample_rate`、`input_frames`、`output_frames`、`latency_samples`、`pitch_shift`、`captured_chunks` と `frames` を返す。先頭は入力の 0 サンプル、1 行は 10 ms で、`[RMVPE の Hz, 合成に渡した Hz, 離散ピッチ]` の各値は欠測時に `null`。無声は 0 Hz。WAV のサンプル数は `wave_sample_rate` に対応する。F0 の座標は WAV 出力の遅延を含まない。
 
+`debug/capabilities.replay_features` が true のときは `options.capture_features` で特徴採取を有効にできます。`features` は 200 ms 以上離れた最大 150 件の配列です。各件に 16 kHz 座標の `sample` と `source_sample`、`input`、`mixed`、`protected` の特徴、検索した `hits`、チャンク内の INDEX 所要時間 `index_ms` が入ります。検索を行わない段の混合後特徴と所要時間は null、ヒットは空配列です。モデルの試行用変更は `options.model_id` で指定します。
+
 ### WebSocket `/ws/index-explorer`
 
 `debug/capabilities.index_explorer` が true のサーバーで使用できます。ループバック限定でデバッグ接続枠を使用し、停止中に現在選択されているモデルの INDEX を解析します。

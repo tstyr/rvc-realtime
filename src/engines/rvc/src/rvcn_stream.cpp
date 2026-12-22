@@ -21,6 +21,7 @@
 #include "rvcn/rvcn.h"
 #include "rvcn_internal.hpp"
 #include "rvcn_f0_snapshot.hpp"
+#include "rvcn_feature_snapshot.hpp"
 #include "rvcn_index_explorer.hpp"
 #if !defined(_WIN32)
 #include <dlfcn.h>
@@ -29,6 +30,7 @@
 #ifdef RVCN_WITH_DIRECTML
 extern "C" int rvcn_directml_create(const rvcn_backend_params*, rvcn_backend_instance*, char*, size_t);
 void rvcn_directml_copy_f0(const void*, int64_t, rvcn_f0_snapshot&);
+bool rvcn_directml_copy_features(const void*, int64_t, rvcn_feature_snapshot&);
 #endif
 #ifdef RVCN_WITH_METAL
 extern "C" int rvcn_metal_create(const rvcn_backend_params*, rvcn_backend_instance*, char*, size_t);
@@ -821,6 +823,36 @@ int rvcn_stream_get_f0_snapshot(const rvcn_stream* s, rvcn_f0_snapshot* snapshot
   }
 #endif
   if (snapshot->frame_count != 0) snapshot->chunk = s->chunks;
+  return RVCN_OK;
+}
+
+int rvcn_stream_get_feature_snapshot(const rvcn_stream* s, rvcn_feature_snapshot* out) {
+  if (!s || !out || out->struct_size != sizeof(rvcn_feature_snapshot)) {
+    seterr("rvcn_stream_get_feature_snapshot: invalid argument or struct size");
+    return RVCN_ERR_ARG;
+  }
+  out->valid = 0;
+  if (!s->last_chunk_valid) return RVCN_OK;
+  const int64_t window_start = s->chunks * s->block - s->window;
+  if (s->info.backend == RVCN_BACKEND_CPU) {
+    auto& pipe = *static_cast<const CpuBackend*>(s->be.self)->pipe;
+    const int frame = std::min(pipe.T - 1, pipe.opt.skip_head + s->block / 320);
+    const int source = std::min(frame / 2, pipe.hubert_frames - 1);
+    const float* raw = pipe.hubert().output() + size_t(source) * rvcn::FeatureIndex::D;
+    rvcn::debug::copy_features(*out, window_start, frame, source, pipe.mixer, raw,
+                               [&](int d) { return pipe.phone()[size_t(frame) * rvcn::FeatureIndex::D + d]; });
+  }
+#ifdef RVCN_WITH_DIRECTML
+  else if (s->info.backend == RVCN_BACKEND_DIRECTML &&
+           rvcn_directml_copy_features(s->be.self, window_start, *out)) {
+    // The INDEX split already returned the feature tensor to CPU memory.
+  }
+#endif
+  else {
+    seterr("feature snapshots require CPU or DirectML with an active index");
+    return RVCN_ERR_UNSUPPORTED;
+  }
+  if (out->valid) out->chunk = s->chunks;
   return RVCN_OK;
 }
 
