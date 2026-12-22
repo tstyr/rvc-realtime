@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReplayFeatureFrame } from "../../../api/debug";
 import { useStore } from "../../../store";
 import { saveBlob } from "../export";
 import { debugText } from "../strings";
 
 type Stage = "input" | "mixed" | "protected";
+const SharedFeaturePlot = lazy(() => import("./SharedFeaturePlot"));
 
 function metrics(values: number[], other?: number[]) {
   let sum = 0,
@@ -133,6 +134,7 @@ export default function FeatureView({
   const t = debugText(useStore((s) => s.lang));
   const [cursor, setCursor] = useState(0);
   const [stage, setStage] = useState<Stage>("input");
+  const [showProjection, setShowProjection] = useState(false);
   const current = frames[cursor];
   if (!current) return null;
   const values = current[stage];
@@ -177,6 +179,18 @@ export default function FeatureView({
         </select>
       </label>
       <Heatmap frames={frames} stage={stage} label={t.featureHeatmap} onPick={setCursor} />
+      {reference?.length ? (
+        <>
+          <button onClick={() => setShowProjection(!showProjection)} aria-pressed={showProjection}>
+            {t.sharedFeatures}
+          </button>
+          {showProjection ? (
+            <Suspense fallback={<p role="status">{t.loading}</p>}>
+              <SharedFeaturePlot frames={frames} reference={reference} stage={stage} />
+            </Suspense>
+          ) : null}
+        </>
+      ) : null}
       <label>
         {t.cursor} {(current.sample / 16000).toFixed(3)} s · HuBERT{" "}
         {(current.source_sample / 16000).toFixed(3)} s{" "}

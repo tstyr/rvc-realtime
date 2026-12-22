@@ -319,6 +319,58 @@ export async function requestMicrophone(): Promise<void> {
   for (const t of stream.getTracks()) t.stop();
 }
 
+/** Delivers local PCM to an explicit recorder without opening an audio WebSocket. */
+export async function openLocalMic(
+  signal: AbortSignal,
+  onPcm: (samples: Float32Array, rate: number) => void,
+  onEnded: () => void,
+) {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  });
+  let context: AudioContext | undefined;
+  let node: AudioWorkletNode | undefined;
+  let source: MediaStreamAudioSourceNode | undefined;
+  const release = () => {
+    signal.removeEventListener("abort", release);
+    source?.disconnect();
+    node?.port.close();
+    for (const track of stream.getTracks()) {
+      track.removeEventListener("ended", onEnded);
+      track.stop();
+    }
+    if (context && context.state !== "closed") void context.close().catch(() => {});
+  };
+  const module = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+  try {
+    signal.throwIfAborted();
+    signal.addEventListener("abort", release, { once: true });
+    stream.getAudioTracks().forEach((track) => track.addEventListener("ended", onEnded, { once: true }));
+    context = await voiceContext();
+    signal.throwIfAborted();
+    const rate = context.sampleRate;
+    await context.audioWorklet.addModule(module);
+    signal.throwIfAborted();
+    node = new AudioWorkletNode(context, "vc-capture", {
+      numberOfInputs: 1,
+      numberOfOutputs: 0,
+      channelCount: 1,
+      channelCountMode: "explicit",
+    });
+    source = context.createMediaStreamSource(stream);
+    node.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
+      if (!signal.aborted) onPcm(data, rate);
+    };
+    node.onprocessorerror = onEnded;
+    source.connect(node);
+  } catch (error) {
+    release();
+    throw error;
+  } finally {
+    URL.revokeObjectURL(module);
+  }
+}
+
 export interface BrowserAudioOptions {
   /** "ws://host:port" / "wss://host:port" */
   wsBase: string;
