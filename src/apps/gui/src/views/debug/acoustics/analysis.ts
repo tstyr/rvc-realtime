@@ -10,6 +10,15 @@ export interface Spectrogram {
   dbfs: Float32Array;
 }
 
+export interface SpectrumSummary {
+  hzPerBin: number;
+  average: Float32Array;
+  envelope: Float32Array;
+  highBandPercent: number | null;
+  quietFrameDbfs: number | null;
+  frames: number;
+}
+
 export type AcousticProfile = "speech" | "singing";
 
 export interface PitchTrack {
@@ -47,7 +56,7 @@ export function spectrogram(wave: Wave): Spectrogram {
   const hop = Math.round(rate * 0.01);
   const window = Math.round(rate * 0.025);
   const fft = 2 ** Math.ceil(Math.log2(window));
-  const frames = 1 + Math.floor((samples.length - window) / hop);
+  const frames = Math.max(0, 1 + Math.floor((samples.length - window) / hop));
   const bins = fft / 2 + 1;
   const real = new Float64Array(fft);
   const imag = new Float64Array(fft);
@@ -96,6 +105,50 @@ export function spectrogram(wave: Wave): Spectrogram {
     }
   }
   return { rate, fft, hop, window, frames, bins, dbfs };
+}
+
+export function spectrumSummary(wave: Wave): SpectrumSummary {
+  const view = spectrogram(wave);
+  const { rate, fft, hop, window, frames, bins, dbfs } = view;
+  const hzPerBin = rate / fft;
+  const power = new Float64Array(bins);
+  const quiet = new Float32Array(frames);
+  for (let frame = 0; frame < frames; frame++) {
+    let square = 0;
+    for (let i = 0; i < window; i++) square += wave.samples[frame * hop + i]! ** 2;
+    quiet[frame] = level(Math.sqrt(square / window));
+    for (let bin = 0; bin < bins; bin++) {
+      const db = dbfs[frame * bins + bin]!;
+      if (db > -120) power[bin]! += 10 ** (db / 10);
+    }
+  }
+  quiet.sort();
+  const cumulative = new Float64Array(bins + 1);
+  let total = 0;
+  let high = 0;
+  for (let bin = 0; bin < bins; bin++) {
+    power[bin]! /= Math.max(frames, 1);
+    cumulative[bin + 1] = cumulative[bin]! + power[bin]!;
+    // Endpoint bins have no mirrored component and use a different amplitude scale.
+    const energy = power[bin]! * (bin === 0 || bin === bins - 1 ? 2 : 1);
+    total += energy;
+    if (hzPerBin * bin >= 4000) high += energy;
+  }
+  const smooth = 2 ** (1 / 6);
+  const average = Float32Array.from(power, (p) => level(Math.sqrt(p)));
+  const envelope = Float32Array.from(power, (_, bin) => {
+    const low = Math.floor(bin / smooth);
+    const high = Math.min(bins - 1, Math.ceil(bin * smooth));
+    return level(Math.sqrt(Math.max(0, cumulative[high + 1]! - cumulative[low]!) / (high - low + 1)));
+  });
+  return {
+    hzPerBin,
+    average,
+    envelope,
+    highBandPercent: rate > 8000 && total > 1e-8 ? (100 * high) / total : null,
+    quietFrameDbfs: quiet[Math.floor(0.1 * (frames - 1))] ?? null,
+    frames,
+  };
 }
 
 function pitchAt(

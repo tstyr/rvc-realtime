@@ -539,6 +539,15 @@ progress {
   border-left: 1px dashed var(--app-foreground);
   pointer-events: none;
 }
+
+.debug-plot-selection {
+  position: absolute;
+  top: 12px;
+  bottom: 24px;
+  background-color: rgb(128 180 255 / 20%);
+  border-inline: 1px solid rgb(128 180 255 / 65%);
+  pointer-events: none;
+}
 .debug-plot-frame[data-spectrum="true"] .debug-plot-cursor {
   border-color: white;
 }
