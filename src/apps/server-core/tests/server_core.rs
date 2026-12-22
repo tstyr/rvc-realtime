@@ -635,7 +635,9 @@ fn port_stream_matches_offline_conversion_and_switches_models() {
     }
     let perf = server_core.status().perf;
     assert_eq!(perf.blocks, 6);
-    assert!(perf.proc_ms_p50 > 0.0 && perf.proc_ms_max >= perf.proc_ms_p50);
+    assert_eq!(perf.proc_window_blocks, 6);
+    assert!(perf.proc_ms_p50 > 0.0 && perf.proc_ms_p95 >= perf.proc_ms_p50);
+    assert!(perf.proc_ms_p99 >= perf.proc_ms_p95 && perf.proc_ms_max >= perf.proc_ms_p99);
 
     // (iv) 動作中にモデルを切り替える (40k F0 なし → 32k F0 あり)。接続は保ったまま、出力はそのまま続く
     got.lock().unwrap().clear();

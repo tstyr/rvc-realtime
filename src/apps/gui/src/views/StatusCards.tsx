@@ -96,13 +96,54 @@ export function PerformanceCard() {
   const misses = since(p.deadline_misses, base.misses);
   const underruns = since(browser?.underruns ?? 0, base.underruns);
   const dropped = since(p.input_dropped_ms, base.dropped);
+  const inputQueue = status.route.input === "ws" ? status.ws?.queued_ms : p.input_queue_ms;
   return (
     <section className="card">
       <h2>{t("performance")}</h2>
       <Level label={t("inputLevel")} db={status.state === "running" ? status.input_level_db : -120} />
       <Level label={t("outputLevel")} db={status.state === "running" ? status.output_level_db : -120} />
       <div className="metrics">
-        <Tip className="metric" tip={t("procTimeHelp")} testId="proc-time">
+        <Tip
+          className="metric"
+          testId="proc-time"
+          tip={
+            <>
+              <p>{t("procTimeHelp")}</p>
+              {live ? (
+                <dl className="info">
+                  <dt>P50</dt>
+                  <dd className="num">{ms(p.proc_ms_p50)}</dd>
+                  {p.proc_ms_p95 !== undefined ? (
+                    <>
+                      <dt>P95</dt>
+                      <dd className="num">{ms(p.proc_ms_p95)}</dd>
+                    </>
+                  ) : null}
+                  <dt>P99</dt>
+                  <dd className="num">{ms(p.proc_ms_p99)}</dd>
+                  {p.proc_window_blocks !== undefined ? (
+                    <>
+                      <dt>n</dt>
+                      <dd className="num">{p.proc_window_blocks}</dd>
+                    </>
+                  ) : null}
+                  {inputQueue !== undefined ? (
+                    <>
+                      <dt>{t("latInputQueue")}</dt>
+                      <dd className="num">{ms(inputQueue)}</dd>
+                    </>
+                  ) : null}
+                  {status.route.output === "speaker" && p.output_queue_ms !== undefined ? (
+                    <>
+                      <dt>{t("latOutputQueue")}</dt>
+                      <dd className="num">{ms(p.output_queue_ms)}</dd>
+                    </>
+                  ) : null}
+                </dl>
+              ) : null}
+            </>
+          }
+        >
           <div className="label">{t("procTime")}</div>
           <div className="value">
             {live ? `${p.proc_ms_p50.toFixed(1)} / ${p.proc_ms_max.toFixed(1)}` : "—"}

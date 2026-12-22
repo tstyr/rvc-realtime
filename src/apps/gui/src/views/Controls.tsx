@@ -137,7 +137,13 @@ export function MainControls() {
       <div className="row between">
         <h2>{t("mainControls")}</h2>
         <div className="row">
-          <span className="pill">{settings.global.backend}</span>
+          {status.engine ? (
+            <Tip tip={status.engine.description} testId="active-backend">
+              <span className="pill">{status.engine.backend}</span>
+            </Tip>
+          ) : (
+            <span className="pill">{settings.global.backend}</span>
+          )}
           {status.engine ? <span className="pill">{status.engine.sample_rate / 1000}k</span> : null}
         </div>
       </div>

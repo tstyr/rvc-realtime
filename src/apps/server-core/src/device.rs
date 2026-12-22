@@ -2,8 +2,9 @@
 //!
 //! OS による違いはこのファイルの中だけ:
 //! - **レート**: Linux は指定のレート (既定 48 kHz) で開く (plughw が変換する)。Windows と macOS は、デバイスの現在の形式
-//!   (WASAPI の混合形式 / CoreAudio の公称レート) のまま開く。別のレートを指定すると、WASAPI の共有モードは開けず、
-//!   CoreAudio はデバイスの設定 (ほかのアプリにも見える) を書き換えてしまうため。レートの違いはコア API の周波数変換が吸収する。
+//!   (WASAPI の混合形式 / CoreAudio の公称レート) を優先する。Windows の共有出力で混合形式が非対応の場合は、同じ機器を
+//!   指定レートで開いて WASAPI に変換を任せる。CoreAudio のデバイス設定と Windows の混合形式はそのまま使う。
+//!   エンジンとストリームのレートの違いはコア API が変換する。
 //! - **バッファ**: Linux は周期を指定する。Windows と macOS は OS の既定 (CoreAudio のバッファ長はデバイスの設定なので触らない)。
 //! - **既定のデバイス**: Linux は ALSA の `default`。Windows と macOS は OS の既定の入力 / 出力デバイス。
 //! - **音声スレッドの優先度**: Windows は cpal が MMCSS に登録する (Cargo.toml の realtime feature)。macOS は CoreAudio の
@@ -261,10 +262,20 @@ fn device_config(
             device.default_output_config()?
         };
         // コア API のレートの範囲、かつ 10 ms がサンプルの整数個になるレートだけ
-        let r = config.sample_rate();
-        let ok =
-            usable_format(config.sample_format()) && (8000..=192_000).contains(&r) && r % 100 == 0;
-        Ok(ok.then_some(config))
+        if usable_format(config.sample_format()) && crate::port::valid_rate(config.sample_rate()) {
+            return Ok(Some(config));
+        }
+        // WASAPI の共有出力は cpal が自動変換付きで開く。既定のレートが 384 kHz などの場合も
+        // 同じ機器の対応するストリーム構成を使い、システムの混合形式は変更しない。
+        #[cfg(windows)]
+        if !input && crate::port::valid_rate(rate) {
+            return Ok(choose_config(
+                device.supported_output_configs()?,
+                rate,
+                config.channels(),
+            ));
+        }
+        Ok(None)
     } else if input {
         Ok(choose_config(device.supported_input_configs()?, rate, 1))
     } else {

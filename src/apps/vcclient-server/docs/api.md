@@ -401,7 +401,7 @@ TensorRT ならキャッシュの有無) での前回の実績 (`<data-dir>/buil
              "index": {"vectors", "lists", "memory_bytes", "load_ms", "queries_per_block"} | null} | null,
   "route": Route,
   "input_device": "<開いているデバイス>" | null, "output_device": ... ,
-  "perf": {"blocks", "proc_ms_p50", "proc_ms_p99", "proc_ms_max", "proc_ms_last", "index_ms_last", "resample_ms_last", "deadline_misses",
+  "perf": {"blocks", "proc_window_blocks", "proc_ms_p50", "proc_ms_p95", "proc_ms_p99", "proc_ms_max", "proc_ms_last", "index_ms_last", "resample_ms_last", "deadline_misses",
            "input_dropped_ms", "device_in_overruns", "device_out_underruns",
            "monitor_underruns", "monitor_overruns", "monitor_ms_last",
            "input_queue_ms", "output_queue_ms", "device_in_delay_ms", "device_out_delay_ms"},
@@ -445,7 +445,8 @@ Linux = logind の抑止ロック (`idle`、`block`。`systemd-inhibit` を子�
 開始 / 停止に追随する。`--process-priority normal` / `high` を指定したときはその値に固定。優先度を変えられなかったときは
 `process_priority_warning` に理由が入り、変換はそのまま続く。
 
-`perf` は現在のエンジン / 経路になってからの値。`proc_ms_*` は 1 ブロックの処理時間 (変換 (エンジン内の周波数変換を含む) + 出力渡し。p50 / p99 は直近 512 ブロック)、
+`perf` は現在のエンジン / 経路になってからの値。`proc_ms_*` は 1 ブロックの処理時間 (変換 (エンジン内の周波数変換を含む) + 出力渡し)。
+p50 / p95 / p99 は直近最大 512 ブロックの値で、標本数は `proc_window_blocks`。最大値は現在のエンジン / 経路の全ブロックが対象。
 `deadline_misses` は処理時間が `chunk_sec` を超えた回数。`engine.build_ms` はエンジンの構築時間 (モデル切り替えの所要時間)、
 `engine.sample_rate` は声のモデルのレート、`engine.in_sample_rate` / `out_sample_rate` はエンジンの入出力のレート
 (経路がデバイスならデバイスのレート、ws ならクライアントのレート。周波数変換はエンジン = コア API の中)。
@@ -458,7 +459,8 @@ Linux = logind の抑止ロック (`idle`、`block`。`systemd-inhibit` を子�
 ## WebSocket `/ws/audio` (音声、同時 1 接続)
 
 2 つ目の接続は WebSocket にせず HTTP 409 で断る。接続は入出力の経路が `ws` でなくても張れる (入力が `ws` でない間に届いた音声は捨て、
-出力が `ws` でない間は何も返らない)。
+出力が `ws` でない間は何も返らない)。停止中やエンジンの再構築中に受け取った音声はキューに保持しない。
+接続内の入力サンプル番号はこの場合も進み、動作中の滞留超過による破棄の累計には加えない。
 
 1. クライアント → サーバ (テキスト): `{"type": "hello", "sample_rate": 48000, "format": "i16" | "f32", "channels": 1, "out_sample_rate": 48000, "out_format": "i16" | "f32"}`
    - モノラルのみ。レートは 8000〜192000 Hz の 100 の倍数。`format` 省略時 f32、`out_*` 省略時は入力と同じ。

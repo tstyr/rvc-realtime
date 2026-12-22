@@ -22,3 +22,5 @@ jobs:
         run: |
           "$RUNNER_TEMP/rvcn/rvcn_resample" --from 48000 --to 16000 --brief
           "$RUNNER_TEMP/rvcn/rvcn_resample" --from 16000 --to 48000 --brief
+      - name: Check checkpoint metadata compatibility
+        run: python3 src/engines/rvc/tests/check_checkpoint_metadata.py "$RUNNER_TEMP/rvcn/rvcn_pth"
