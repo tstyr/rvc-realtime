@@ -138,12 +138,12 @@ fn spectrum_frame(epoch: u64, elapsed_ms: u64, sample: &DiagnosticSample) -> Vec
 }
 
 fn safe_log_text(text: &str) -> String {
-    let offset = text
-        .splitn(4, ' ')
-        .take(3)
-        .map(|part| part.len() + 1)
-        .sum::<usize>();
-    let (prefix, body) = text.split_at(offset.min(text.len()));
+    let body = (0..3)
+        .try_fold(text, |rest, _| {
+            rest.trim_start().split_once(' ').map(|(_, tail)| tail)
+        })
+        .unwrap_or(text);
+    let prefix = text[..text.len() - body.len()].trim_end();
     if body.contains(['/', '\\']) || body.contains("token=") || body.contains("Bearer ") {
         return format!("{prefix} [details hidden]");
     }
@@ -218,7 +218,11 @@ async fn run(mut socket: WebSocket, app: App) {
                             index_sent = None;
                         }
                         other => {
-                            let code = other.ok().and_then(Result::err).map_or("internal", |e| e.code);
+                            let code = other.ok().and_then(Result::err).map_or("internal", |e| {
+                                let detail = if e.message.contains(['/', '\\']) { "[details hidden]" } else { &e.message };
+                                server_core::log_warn!("live-debug", "INDEX preparation failed code={} detail={detail}", e.code);
+                                e.code
+                            });
                             if !send_json(&mut socket, json!({"type":"index_error","version":1,"code":code})).await { break; }
                         }
                     }
@@ -313,5 +317,17 @@ mod tests {
         assert!(!socket_token("rvc-live-v1, auth.7465737421", "test "));
         assert!(!socket_token("rvc-live-v1, auth.🧪", "test"));
         assert!(!socket_token("rvc-live-v1", "test"));
+    }
+
+    #[test]
+    fn workspace_logs_keep_the_source_when_details_are_hidden() {
+        assert_eq!(
+            safe_log_text("2026-12-22T00:00:00.000Z INFO  model path=C:\\private"),
+            "2026-12-22T00:00:00.000Z INFO  model [details hidden]"
+        );
+        assert_eq!(
+            safe_log_text("2026-12-22T00:00:00.000Z WARN  engine stopped"),
+            "2026-12-22T00:00:00.000Z WARN  engine stopped"
+        );
     }
 }

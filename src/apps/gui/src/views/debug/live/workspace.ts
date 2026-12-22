@@ -126,6 +126,16 @@ class Workspace {
         this.histories.delete(id);
       }
     }
+    if (!opened.includes("index") && this.indexView) {
+      this.indexView = null;
+      this.view++;
+    }
+    if (!opened.includes("spectrogram") && this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+      this.workerBusy = false;
+      this.activeSpectrum = true;
+    }
     if (changed) this.update({ opened });
     const enabled = saveEnabled ? opened : layout.enabled;
     if (
@@ -334,7 +344,9 @@ class Workspace {
     } else if (message.type === "index_preparing") this.indexStatus = "preparing";
     else if (message.type === "index_error") this.indexStatus = message.code;
     else if (message.type === "context") {
+      const logs = this.histories.get("logs");
       this.reset();
+      if (logs && this.buses.has("logs")) this.histories.set("logs", logs);
       this.serverEpoch = message.epoch;
       this.context = message.context;
     } else if ("epoch" in message && message.epoch === this.serverEpoch) {
