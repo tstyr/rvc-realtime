@@ -321,6 +321,18 @@ unsafe extern "C" {
         use_centroid: u8,
         selection: *mut rvcn_index_selection,
     ) -> i32;
+    pub fn rvcn_index_explorer_basis(
+        explorer: *const rvcn_index_explorer,
+        mean: *mut f32,
+        axes: *mut f32,
+    ) -> i32;
+    pub fn rvcn_index_explorer_rows(
+        explorer: *const rvcn_index_explorer,
+        first: u64,
+        count: u32,
+        ids: *mut i64,
+        xyz: *mut f32,
+    ) -> i32;
     pub fn rvcn_stream_get_feature_snapshot(
         s: *const rvcn_stream,
         out: *mut super::FeatureSnapshot,

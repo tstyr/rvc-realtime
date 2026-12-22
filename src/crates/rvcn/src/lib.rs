@@ -548,6 +548,44 @@ pub struct IndexExplorer {
 }
 
 impl IndexExplorer {
+    pub fn projection(&self) -> Result<IndexProjection> {
+        let mut result = IndexProjection {
+            mean: [0.0; 768],
+            axes: [[0.0; 768]; 3],
+        };
+        // SAFETY: the two fixed-size output arrays match the C dimensions.
+        check(unsafe {
+            sys::rvcn_index_explorer_basis(
+                self.raw.as_ptr(),
+                result.mean.as_mut_ptr(),
+                result.axes.as_mut_ptr().cast(),
+            )
+        })?;
+        Ok(result)
+    }
+
+    pub fn project_rows(
+        &self,
+        first: u64,
+        count: u32,
+    ) -> Result<impl Iterator<Item = (i64, [f32; 3])>> {
+        if count > 4096 {
+            return Err(Error::Load("too many INDEX rows in one projection".into()));
+        }
+        let mut ids = vec![0; count as usize];
+        let mut xyz = vec![[0.0; 3]; count as usize];
+        // SAFETY: the input capacity is bounded and both outputs match it.
+        check(unsafe {
+            sys::rvcn_index_explorer_rows(
+                self.raw.as_ptr(),
+                first,
+                count,
+                ids.as_mut_ptr(),
+                xyz.as_mut_ptr().cast(),
+            )
+        })?;
+        Ok(ids.into_iter().zip(xyz))
+    }
     pub fn open(path: &Path, samples: u32, seed: u32) -> Result<Self> {
         let path = c_path(path)?;
         let mut raw = std::ptr::null_mut();
@@ -589,6 +627,26 @@ impl IndexExplorer {
             )
         })?;
         Ok(selection)
+    }
+}
+
+pub struct IndexProjection {
+    mean: [f32; 768],
+    axes: [[f32; 768]; 3],
+}
+
+impl IndexProjection {
+    pub fn project(&self, input: &[f32; 768]) -> [f32; 3] {
+        self.axes.each_ref().map(|axis| {
+            input
+                .iter()
+                .zip(&self.mean)
+                .zip(axis)
+                .map(|((&value, &mean), &weight)| {
+                    (f64::from(value) - f64::from(mean)) * f64::from(weight)
+                })
+                .sum::<f64>() as f32
+        })
     }
 }
 

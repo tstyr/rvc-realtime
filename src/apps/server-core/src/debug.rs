@@ -8,7 +8,12 @@ use std::sync::{
     atomic::{AtomicU64, AtomicUsize, Ordering},
 };
 
+mod live;
 mod wave;
+pub use live::{
+    DebugLiveProbe, DiagnosticLane, DiagnosticSample, LIVE_FEATURE, LIVE_SPECTRUM, LIVE_WAVE,
+};
+pub(crate) use live::{LiveCapture, LiveMark};
 pub use wave::{DebugWaveProbe, DebugWaveState, MAX_DEBUG_WAVE_SECONDS};
 pub(crate) use wave::{WaveCapture, WaveMark};
 
@@ -183,6 +188,8 @@ pub struct DebugTimings {
     pub index_ms: Option<f64>,
     pub resample_ms: Option<f64>,
     pub deadline_misses: u64,
+    pub input_dropped_ms: Option<f64>,
+    pub stream_dropped_ms: Option<f64>,
     pub stages: Option<DebugStages>,
 }
 

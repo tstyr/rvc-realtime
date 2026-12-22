@@ -302,6 +302,20 @@ export class VcClient {
     return new WebSocket(this.socketUrl("/ws/debug/waves"));
   }
 
+  openLiveWorkspace(): WebSocket {
+    const protocols = ["rvc-live-v1"];
+    if (this.token) {
+      const hex = Array.from(new TextEncoder().encode(this.token), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      protocols.push(`auth.${hex}`);
+    }
+    return new WebSocket(
+      (this.baseUrl || window.location.origin).replace(/^http/, "ws") + "/ws/live-debug",
+      protocols,
+    );
+  }
+
   openIndexExplorer(): WebSocket {
     return new WebSocket(this.socketUrl("/ws/index-explorer"));
   }

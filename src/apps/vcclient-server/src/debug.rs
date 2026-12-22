@@ -32,6 +32,7 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) struct Sessions {
     pub(super) slot: Arc<Semaphore>,
+    pub(super) live_index: std::sync::Mutex<Option<Arc<server_core::service::LiveIndex>>>,
     next_id: AtomicU64,
 }
 
@@ -39,6 +40,7 @@ impl Sessions {
     pub(super) fn new() -> Self {
         Self {
             slot: Arc::new(Semaphore::new(1)),
+            live_index: std::sync::Mutex::new(None),
             next_id: AtomicU64::new(1),
         }
     }
@@ -74,6 +76,7 @@ pub(super) async fn capabilities(
         "replay_processed_wave": true,
         "replay_window": true,
         "live_waves": true,
+        "live_workspace": { "version": 1, "modules": ["pitch", "f0", "index", "performance", "logs", "spectrogram", "buffers", "waveform"] },
         "replay_layers": { "cpu": (0..=16).collect::<Vec<_>>(), "directml": [12] },
     })))
 }

@@ -237,6 +237,14 @@ async fn debug_capabilities_require_auth_and_stopped_capture_is_rejected() {
     assert_eq!(json_of(&authorized)["replay"], true);
     assert_eq!(json_of(&authorized)["replay_f0"], true);
     assert_eq!(json_of(&authorized)["live_waves"], true);
+    assert_eq!(json_of(&authorized)["live_workspace"]["version"], 1);
+    assert_eq!(
+        json_of(&authorized)["live_workspace"]["modules"]
+            .as_array()
+            .unwrap()
+            .len(),
+        8
+    );
     assert_eq!(
         json_of(&authorized)["channels"],
         json!(["performance", "buffers", "pitch"])
@@ -258,6 +266,71 @@ async fn debug_capabilities_require_auth_and_stopped_capture_is_rejected() {
             Err(tungstenite::Error::Http(response)) if response.status().as_u16() == expected
         ));
     }
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_workspace_has_one_loopback_slot_and_versioned_context() {
+    let server = Server::start(
+        "live-workspace",
+        &data_dir("no-workspace-models"),
+        ServerConfig {
+            token: Some("test".into()),
+            ..Default::default()
+        },
+    )
+    .await;
+    let live = format!("ws://{}/ws/live-debug", server.addr);
+    let bad = tokio_tungstenite::connect_async(format!("{live}?token=test")).await;
+    assert!(matches!(bad, Err(tungstenite::Error::Http(r)) if r.status().as_u16() == 401));
+    let request = || {
+        let mut req = live.clone().into_client_request().unwrap();
+        req.headers_mut().insert(
+            "Sec-WebSocket-Protocol",
+            "rvc-live-v1, auth.74657374".parse().unwrap(),
+        );
+        req
+    };
+    let (mut socket, upgraded) = tokio_tungstenite::connect_async(request()).await.unwrap();
+    assert_eq!(upgraded.headers()["Sec-WebSocket-Protocol"], "rvc-live-v1");
+    let receive = |msg: Message| serde_json::from_str::<Value>(msg.to_text().unwrap()).unwrap();
+    assert_eq!(
+        receive(socket.next().await.unwrap().unwrap()),
+        json!({"type":"hello","version":1})
+    );
+    let legacy = format!("ws://{}/ws/replay?token=test", server.addr);
+    for denied in [
+        tokio_tungstenite::connect_async(request()).await,
+        tokio_tungstenite::connect_async(&legacy).await,
+    ] {
+        assert!(matches!(denied, Err(tungstenite::Error::Http(r)) if r.status().as_u16() == 409));
+    }
+    socket
+        .send(Message::Text(
+            r#"{"type":"subscribe","version":1,"channels":["pitch","logs"]}"#.into(),
+        ))
+        .await
+        .unwrap();
+    let ctx = receive(socket.next().await.unwrap().unwrap());
+    assert_eq!(ctx["type"], "context");
+    assert_eq!(ctx["version"], 1);
+    assert_eq!(ctx["epoch"], 1);
+    assert!(ctx["context"].is_null());
+    socket
+        .send(Message::Text(
+            r#"{"type":"subscribe","version":2,"channels":["pitch"]}"#.into(),
+        ))
+        .await
+        .unwrap();
+    let closed = tokio::time::timeout(Duration::from_secs(2), socket.next())
+        .await
+        .unwrap();
+    assert!(closed.is_none_or(|message| message.is_err() || message.is_ok_and(|m| m.is_close())));
+    let (mut old, _) = tokio_tungstenite::connect_async(&legacy).await.unwrap();
+    assert!(
+        matches!(tokio_tungstenite::connect_async(request()).await, Err(tungstenite::Error::Http(r)) if r.status().as_u16() == 409)
+    );
+    old.close(None).await.unwrap();
     server.shutdown().await;
 }
 
