@@ -9,8 +9,8 @@ use crate::{
     cache,
     debug::{
         DebugChannel, DebugContext, DebugMetrics, DebugPerformanceProbe, DebugPitchProbe,
-        DebugQueues, DebugRingOccupancy, DebugSnapshot, DebugStages, DebugTimings, DebugWaveProbe,
-        PitchCapture, WaveCapture, WaveMark,
+        DebugLiveProbe, DebugQueues, DebugRingOccupancy, DebugSnapshot, DebugStages, DebugTimings,
+        DebugWaveProbe, LiveCapture, LiveMark, PitchCapture, WaveCapture, WaveMark,
     },
     device::{self, AudioShared, Capture, Render},
     error::{ServerCoreError, ServerCoreResult},
@@ -42,6 +42,7 @@ mod formant;
 mod replay;
 pub use replay::{MAX_REPLAY_SECONDS, ReplayF0Trace, ReplayOptions, ReplayProgress, ReplayResult};
 mod index_explorer;
+pub use index_explorer::LiveIndex;
 
 const DEVICE_RING_FRAMES: usize = (192_000usize * 2).next_power_of_two();
 
@@ -410,6 +411,7 @@ struct Shared {
     debug_performance: Arc<AtomicUsize>,
     debug_pitch: Arc<PitchCapture>,
     debug_wave: Arc<WaveCapture>,
+    debug_live: Arc<LiveCapture>,
     offline_debug_active: AtomicBool,
     /// 変換スレッドが反映し終えた世代。
     applied: Mutex<u64>,
@@ -976,6 +978,7 @@ impl ServerCore {
             debug_performance: Arc::new(AtomicUsize::new(0)),
             debug_pitch: Arc::new(PitchCapture::default()),
             debug_wave: Arc::new(WaveCapture::default()),
+            debug_live: Arc::new(LiveCapture::default()),
             offline_debug_active: AtomicBool::new(false),
             applied: Mutex::new(0),
             applied_cv: Condvar::new(),
@@ -1935,6 +1938,10 @@ impl ServerCore {
 
     pub fn debug_pitch_probe(&self) -> Option<DebugPitchProbe> {
         self.shared.debug_pitch.subscribe()
+    }
+
+    pub fn debug_live_probe(&self) -> Option<DebugLiveProbe> {
+        self.shared.debug_live.subscribe()
     }
 
     pub fn debug_wave_probe(&self, context: &DebugContext) -> Option<DebugWaveProbe> {
@@ -3423,6 +3430,12 @@ impl Worker {
             return;
         };
         let t0 = Instant::now();
+        let live_request = self.shared.debug_live.request_for_block();
+        let live_mark = (live_request != 0).then(|| LiveMark {
+            block: self.perf.blocks + 1,
+            generation: self.desired.generation,
+            session: self.session,
+        }).filter(|mark| self.shared.debug_live.begin(*mark, live_request, self.rates.0, &self.buf_in));
         let wave_mark = self.shared.debug_wave.enabled().then(|| WaveMark {
             block: self.perf.blocks + 1,
             generation: self.desired.generation,
@@ -3565,6 +3578,10 @@ impl Worker {
         }
         let out_db = level_db(&block);
         self.write_block(&block, meta);
+        if let Some(mark) = live_mark {
+            let engine = self.engine.as_ref().map(|(_, engine)| engine).filter(|_| !passthrough);
+            self.shared.debug_live.finish(mark, self.rates.1, &block, engine);
+        }
         if let Some(mark) = &wave_mark {
             self.shared.debug_wave.finish(mark, &block);
         }

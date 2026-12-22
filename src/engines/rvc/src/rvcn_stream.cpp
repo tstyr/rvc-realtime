@@ -1088,6 +1088,32 @@ int rvcn_index_explorer_view(const rvcn_index_explorer* e, rvcn_index_view* view
   return RVCN_OK;
 }
 
+int rvcn_index_explorer_basis(const rvcn_index_explorer* e, float* mean, float* axes) {
+  if (!e || !mean || !axes) { seterr("index explorer: invalid basis arguments"); return -1; }
+  std::copy(e->mean.begin(), e->mean.end(), mean);
+  for (size_t k = 0; k < e->basis.size(); ++k)
+    std::copy(e->basis[k].begin(), e->basis[k].end(), axes + k * e->mean.size());
+  return 0;
+}
+
+int rvcn_index_explorer_rows(const rvcn_index_explorer* e, uint64_t first, uint32_t count,
+                             int64_t* ids, float* xyz) {
+  if (!e || !ids || !xyz || count > 4096 || first > e->index.ntotal || count > e->index.ntotal - first) {
+    seterr("index explorer: invalid projected row range");
+    return -1;
+  }
+  try {
+    for (uint32_t i = 0; i < count; ++i) {
+      ids[i] = e->index.id_at(first + i);
+      e->project(e->index.vector_at(first + i), xyz + size_t(i) * 3);
+    }
+    return 0;
+  } catch (const std::exception& error) {
+    seterr(error.what());
+    return -1;
+  }
+}
+
 int rvcn_index_explorer_select(rvcn_index_explorer* e, uint64_t row, uint8_t use_centroid,
                                rvcn_index_selection* selection) {
   if (!e || !selection || row >= e->index.ntotal) {

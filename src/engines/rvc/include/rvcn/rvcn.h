@@ -409,6 +409,10 @@ RVCN_API int rvcn_index_explorer_create(const char* path, uint32_t samples, uint
 RVCN_API void rvcn_index_explorer_destroy(rvcn_index_explorer* explorer);
 RVCN_API int rvcn_index_explorer_view(const rvcn_index_explorer* explorer, rvcn_index_view* view,
                                      rvcn_index_point* points, uint32_t capacity);
+// Copy the 768D mean and three axes, or a bounded span of real INDEX rows projected into that basis.
+RVCN_API int rvcn_index_explorer_basis(const rvcn_index_explorer* explorer, float* mean_768, float* axes_2304);
+RVCN_API int rvcn_index_explorer_rows(const rvcn_index_explorer* explorer, uint64_t first, uint32_t count,
+                                     int64_t* ids, float* xyz);
 RVCN_API int rvcn_index_explorer_select(rvcn_index_explorer* explorer, uint64_t row, uint8_t use_centroid,
                                        rvcn_index_selection* selection);
 

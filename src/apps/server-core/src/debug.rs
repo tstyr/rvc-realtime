@@ -9,6 +9,9 @@ use std::sync::{
 };
 
 mod wave;
+mod live;
+pub use live::{DebugLiveProbe, DiagnosticSample, DiagnosticLane, LIVE_FEATURE, LIVE_SPECTRUM, LIVE_WAVE};
+pub(crate) use live::{LiveCapture, LiveMark};
 pub use wave::{DebugWaveProbe, DebugWaveState, MAX_DEBUG_WAVE_SECONDS};
 pub(crate) use wave::{WaveCapture, WaveMark};
 

@@ -32,6 +32,7 @@ use std::{
 
 mod debug;
 mod index_explorer;
+mod live_debug;
 mod replay;
 pub mod tls;
 mod wave_capture;
@@ -410,7 +411,13 @@ async fn guard(State(app): State<App>, request: Request, next: Next) -> Response
             .split('&')
             .find_map(|kv| kv.strip_prefix("token="))
             .unwrap_or("");
-        if !same_token(bearer, token) && !same_token(query, token) {
+        let allowed = if path == "/ws/live-debug" {
+            same_token(bearer, token)
+                || live_debug::socket_token(text(header::SEC_WEBSOCKET_PROTOCOL), token)
+        } else {
+            same_token(bearer, token) || same_token(query, token)
+        };
+        if !allowed {
             log_warn!(
                 "http",
                 "rejected (missing or wrong token) method={method} path={path} from={from}"
@@ -1692,6 +1699,7 @@ pub fn router(server_core: Arc<ServerCore>, cfg: ServerConfig, addr: SocketAddr)
         .route("/ws/audio", get(ws_audio))
         .route("/ws/events", get(ws_events))
         .route("/ws/debug", get(debug::capture))
+        .route("/ws/live-debug", get(live_debug::upgrade))
         .route("/ws/replay", get(replay::upgrade))
         .route("/ws/debug/waves", get(wave_capture::upgrade))
         .route("/ws/index-explorer", get(index_explorer::upgrade))
