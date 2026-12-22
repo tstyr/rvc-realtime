@@ -36,6 +36,7 @@ pub struct ReplayOptions {
     pub capture_f0: bool,
     pub capture_features: bool,
     pub capture_layer: Option<LayerRequest>,
+    pub capture_processed: bool,
 }
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -78,6 +79,7 @@ pub struct ReplayResult {
     pub f0_trace: Option<ReplayF0Trace>,
     pub features: Vec<ReplayFeatureFrame>,
     pub layer: Option<ReplayLayer>,
+    pub processed_input: Option<Vec<f32>>,
 }
 
 fn conflict(message: &str) -> ServerCoreError {
@@ -167,7 +169,7 @@ impl ServerCore {
         let formant_shift = options.formant_shift.unwrap_or(0.0);
         let layer = options.capture_layer;
         if layer.is_some_and(|r| {
-            !(0..=15).contains(&r.layer)
+            !(0..=16).contains(&r.layer)
                 || u64::from(r.at_ms) * u64::from(sample_rate) >= input.len() as u64 * 1000
         }) {
             return Err(ServerCoreError::invalid(
@@ -193,6 +195,7 @@ impl ServerCore {
         let started_unix_ms = unix_ms();
         let capture_f0 = options.capture_f0;
         let capture_features = options.capture_features;
+        let capture_processed = options.capture_processed;
         let shared_models = self.shared_models.status();
 
         let (snapshot, key, lease) = {
@@ -443,6 +446,7 @@ impl ServerCore {
             f0_trace,
             features: features.map_or_else(Vec::new, |trace| trace.frames),
             layer,
+            processed_input: capture_processed.then(|| warped.unwrap_or(input)),
         })
     }
 }

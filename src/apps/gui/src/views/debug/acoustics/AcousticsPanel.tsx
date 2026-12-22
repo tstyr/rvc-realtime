@@ -12,10 +12,18 @@ import {
 } from "./protocol";
 import { MAX_WAV_BYTES } from "./wav";
 
-export default function AcousticsPanel({ mode, onBack }: { mode: AnalysisMode; onBack: () => void }) {
+export default function AcousticsPanel({
+  mode,
+  onBack,
+  initialFiles,
+}: {
+  mode: AnalysisMode;
+  onBack: () => void;
+  initialFiles?: Partial<Record<WaveRole, File>>;
+}) {
   const t = debugText(useStore((state) => state.lang));
   const running = useStore((state) => state.status?.state === "running");
-  const [files, setFiles] = useState<Partial<Record<WaveRole, File>>>({});
+  const [files, setFiles] = useState<Partial<Record<WaveRole, File>>>(initialFiles ?? {});
   const [results, setResults] = useState<AcousticResult[]>([]);
   const [state, setState] = useState<"idle" | "working" | "invalid" | "timeout">("idle");
   const [time, setTime] = useState(0);
@@ -173,6 +181,7 @@ export default function AcousticsPanel({ mode, onBack }: { mode: AnalysisMode; o
                 setState("idle");
               }}
             />
+            {files[role] && <span className="muted">{files[role]?.name}</span>}
           </label>
         ))}
       </div>

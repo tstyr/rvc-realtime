@@ -271,6 +271,7 @@ export default function DebugStudio({ onClose }: { onClose: () => void }) {
             allowF0={capabilities?.replay_f0 === true}
             allowFeatures={capabilities?.replay_features === true}
             allowFormant={capabilities?.replay_formant === true}
+            allowProcessed={capabilities?.replay_processed_wave === true}
             layers={capabilities?.replay_layers}
           />
         </Suspense>

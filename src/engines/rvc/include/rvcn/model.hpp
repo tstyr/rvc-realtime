@@ -154,7 +154,7 @@ class Synth {
     if (capture) capture->capture(RVCN_LAYER_SYNTH_FLOW, Z_.p, Tf, inter, 160, flow_head * 160);
     if (dbg_z) std::memcpy(dbg_z, Z_.p, sizeof(float) * size_t(Tf) * inter);
     t1 = now_ms(); prof[P_FLOW] += t1 - t0;
-    decoder(pitchf, nsf_noise, audio);
+    decoder(pitchf, nsf_noise, audio, capture);
   }
 
   // ---- partial execution (used by the DirectML backend, include/rvcn/dml) ----
@@ -852,12 +852,15 @@ class Synth {
     }
   }
 
-  void decoder(const float* f0, const float* noise, float* audio) {
+  void decoder(const float* f0, const float* noise, float* audio, debug::LayerCapture* capture) {
     double t0 = now_ms(), t1;
     if (has_f0) source(f0, noise);
     t1 = now_ms(); prof[P_SRC] += t1 - t0; t0 = t1;
     for (int t = 0; t < Td; ++t) std::memcpy(ZD_.row(t), Z_.row(dec_head + t), sizeof(float) * size_t(inter));
     crun(conv_pre_, ZD_.p, inter, st_[0].U.p, up_init, nullptr, s_pre_, Td, Post::LRelu, 0.1f);
+    if (capture)
+      capture->capture(RVCN_LAYER_SYNTH_GENERATOR, st_[0].U.row(s_pre_), Td - s_pre_,
+                       up_init, 160, (dstart + s_pre_) * 160);
     t1 = now_ms(); prof[P_PRE] += t1 - t0; t0 = t1;
     for (int i = 0; i < 4; ++i) {
       Stage& s = st_[i];

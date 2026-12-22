@@ -12,6 +12,7 @@ export interface DebugCapabilities {
   index_explorer?: boolean;
   replay_features?: boolean;
   replay_formant?: boolean;
+  replay_processed_wave?: boolean;
   replay_layers?: Partial<Record<"cpu" | "directml", number[]>>;
 }
 
@@ -25,6 +26,7 @@ export interface ReplayOptions {
   capture_f0?: boolean;
   capture_features?: boolean;
   capture_layer?: { layer: number; at_ms: number };
+  capture_processed?: boolean;
 }
 
 export interface ReplayLayer {
@@ -105,6 +107,7 @@ export type ReplayMessage =
       f0_trace?: ReplayF0Trace | null;
       features?: ReplayFeatureFrame[];
       layer?: ReplayLayer | null;
+      processed_wave?: boolean;
     }
   | { type: "error"; code: string };
 

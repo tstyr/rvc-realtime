@@ -157,12 +157,16 @@ async fn run(mut socket: WebSocket, app: App, permit: OwnedSemaphorePermit) {
                 })
                 .map(|result| {
                     let wav = output_wav(request.sample_rate, &result.output);
+                    let processed = result
+                        .processed_input
+                        .map(|samples| output_wav(request.sample_rate, &samples));
                     (
                         result.manifest,
                         wav,
                         result.f0_trace,
                         result.features,
                         result.layer,
+                        processed,
                     )
                 });
             let _ = finish.send(result);
@@ -196,14 +200,16 @@ async fn run(mut socket: WebSocket, app: App, permit: OwnedSemaphorePermit) {
         }
     };
     match outcome {
-        Ok(Ok((manifest, wav, trace, features, layer))) => {
+        Ok(Ok((manifest, wav, trace, features, layer, processed))) => {
             if json_message(
                 &mut socket,
-                json!({ "type": "result", "manifest": manifest, "f0_trace": trace, "features": features, "layer": layer }),
+                json!({ "type": "result", "manifest": manifest, "f0_trace": trace, "features": features, "layer": layer, "processed_wave": processed.is_some() }),
             )
             .await
+                && send(&mut socket, Message::Binary(wav)).await
+                && let Some(processed) = processed
             {
-                send(&mut socket, Message::Binary(wav)).await;
+                send(&mut socket, Message::Binary(processed)).await;
             }
         }
         Ok(Err(ServerCoreError { code, .. })) => error(&mut socket, code).await,

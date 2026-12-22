@@ -172,7 +172,7 @@ vcclient-server --listen 0.0.0.0 --allow-lan --https
 
 ## Debug Studio
 
-「その他の設定」から「デバッグ」を開き、動作中の推論速度や音声バッファを採取できます。採取方法と計測範囲は [Debug Studio](docs/debug-studio.md) を参照してください。
+「その他の設定」の「デバッグ」で推論速度、音声バッファ、実推論 F0 を採取できます。変換停止中は WAV を再変換して音響解析、INDEX、HuBERT 特徴、レイヤーを調べたり、フォルマントの候補を評価したりできます。[操作手順](docs/debug-studio.md)、[実験手順](docs/experiments/formant-optimization.md)
 
 ## API
 

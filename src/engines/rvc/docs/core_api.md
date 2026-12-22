@@ -131,7 +131,7 @@
 | `rvcn_stream_get_info(s, &info)` | `engine.info()` | 構成の情報 (下) |
 | `rvcn_stream_process(s, in, n_in, out, out_capacity, &n_out)` | `engine.process(input) -> &[f32]` / `process_into(input, output) -> usize` | 変換 (6 節) |
 | `rvcn_stream_process_features(s, in, hubert_in, n_in, out, out_capacity, &n_out)` | `engine.process_with_features(input, hubert_input) -> &[f32]` | CPU／DirectML で同長・同レートの HuBERT 用入力を渡す。新規・リセット直後から使用し、終端補完は両方に適用 |
-| `rvcn_stream_arm_layer(s, layer, at_sample_16k)` / `rvcn_stream_get_layer(s, &snapshot)` | `engine.arm_layer(layer, sample)` / `engine.layer_snapshot()` | 診断用の単一層を 1 窓だけ集計。CPU は ID 0〜15、DirectML は F0 ありモデルの ID 12（ホスト側の RMVPE メル） |
+| `rvcn_stream_arm_layer(s, layer, at_sample_16k)` / `rvcn_stream_get_layer(s, &snapshot)` | `engine.arm_layer(layer, sample)` / `engine.layer_snapshot()` | 診断用の単一層を 1 窓だけ集計。CPU は ID 0〜16、DirectML は F0 ありモデルの ID 12（ホスト側の RMVPE メル） |
 | `rvcn_stream_flush(s, out, out_capacity, &n_out)` | `engine.flush() -> &[f32]` | 入力の終わり: 残りを無音で押し出す (6 節) |
 | `rvcn_stream_output_bound(s, n_in)` | `engine.output_bound(n_in)` | いま `n_in` サンプル渡すと受け取れる出力サンプル数 (保持中の分を含む) |
 | `rvcn_stream_get_position(s, &pos)` | `engine.position()` | 入出力のサンプル数、保持量、入力と出力の対応 (6 節) |

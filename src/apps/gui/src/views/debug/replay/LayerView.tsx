@@ -61,7 +61,9 @@ export default function LayerView({
   const name =
     layer.layer < 12
       ? `HuBERT ${layer.layer + 1}`
-      : ["RMVPE log-mel", "RMVPE salience", "Synth encoder", "Synth flow"][layer.layer - 12];
+      : ["RMVPE log-mel", "RMVPE salience", "Synth encoder", "Synth flow", "Synth generator pre"][
+          layer.layer - 12
+        ];
   const number = (value: number | null) => (value === null ? t.none : value.toPrecision(5));
   return (
     <section className="stack">

@@ -10,6 +10,7 @@ import type {
 } from "../../../api/debug";
 import { client, useStore } from "../../../store";
 import type { PitchPairRequest } from "../acoustics/pitchPair";
+import type { AnalysisMode, WaveRole } from "../acoustics/protocol";
 import { saveBlob } from "../export";
 import { debugText } from "../strings";
 import RecordInput from "./RecordInput";
@@ -18,6 +19,7 @@ import LiveFormantSettings from "./LiveFormantSettings";
 interface Take {
   id: number;
   wav: Blob;
+  processed: Blob | null;
   manifest: ReplayManifest;
   trace: ReplayF0Trace | null;
   f0Requested: boolean;
@@ -38,7 +40,17 @@ const AlignedPitchPanel = lazy(() => import("../acoustics/AlignedPitchPanel"));
 const FeatureView = lazy(() => import("./FeatureView"));
 const AdaptivePanel = lazy(() => import("./AdaptivePanel"));
 const LayerView = lazy(() => import("./LayerView"));
+const AcousticsPanel = lazy(() => import("../acoustics/AcousticsPanel"));
 const HISTORY_KEY = "rvc-replay-experiments-v1";
+
+async function alignedReplayWave({ wav, manifest }: Take) {
+  const header = new DataView(await wav.slice(0, 56).arrayBuffer());
+  const data = wav.slice(56 + 4 * manifest.latency_samples);
+  header.setUint32(4, 48 + data.size, true);
+  header.setUint32(44, data.size / 4, true);
+  header.setUint32(52, data.size, true);
+  return new File([header.buffer, data], "rvc-aligned-output.wav", { type: "audio/wav" });
+}
 
 function storedHistory(): ReplayManifest[] {
   try {
@@ -134,12 +146,14 @@ export default function ReplayPanel({
   allowF0,
   allowFeatures,
   allowFormant,
+  allowProcessed,
   layers,
 }: {
   onBack: () => void;
   allowF0: boolean;
   allowFeatures: boolean;
   allowFormant: boolean;
+  allowProcessed: boolean;
   layers?: DebugCapabilities["replay_layers"];
 }) {
   const t = debugText(useStore((s) => s.lang));
@@ -155,6 +169,11 @@ export default function ReplayPanel({
   const [backend, setBackend] = useState("");
   const [values, setValues] = useState({ pitch_shift: "", index_ratio: "", protect: "" });
   const [formantShift, setFormantShift] = useState("0");
+  const [captureProcessed, setCaptureProcessed] = useState(false);
+  const [acoustics, setAcoustics] = useState<{
+    mode: AnalysisMode;
+    files: Partial<Record<WaveRole, File>>;
+  } | null>(null);
   const [adaptive, setAdaptive] = useState<ReplayOptions | null>(null);
   const [layerId, setLayerId] = useState("");
   const [layerAt, setLayerAt] = useState("0");
@@ -203,6 +222,7 @@ export default function ReplayPanel({
     if (allowF0 && captureF0) options.capture_f0 = true;
     if (allowFeatures && captureFeatures) options.capture_features = true;
     if (allowFeatures && modelId) options.model_id = modelId;
+    if (allowProcessed && captureProcessed) options.capture_processed = true;
     if (allowFormant && formantShift !== "") {
       const value = Number(formantShift);
       if (!Number.isFinite(value) || value < -3 || value > 3) {
@@ -269,6 +289,8 @@ export default function ReplayPanel({
         let trace: ReplayF0Trace | null = null;
         let features: ReplayFeatureFrame[] = [];
         let layer: ReplayLayer | null = null;
+        let hasProcessed = false;
+        let output: Blob | null = null;
         socket.onopen = () => {
           if (job.current !== current) return;
           socket.send(JSON.stringify({ sample_rate: data.rate, options }));
@@ -277,13 +299,20 @@ export default function ReplayPanel({
         socket.onmessage = ({ data: reply }) => {
           if (job.current !== current) return;
           if (reply instanceof Blob) {
-            if (!manifest || reply.size !== 56 + 4 * manifest.output_frames) {
+            const frames = output ? manifest?.input_frames : manifest?.output_frames;
+            if (!manifest || frames === undefined || reply.size !== 56 + 4 * frames) {
               fail("network");
+              return;
+            }
+            const wave = reply.slice(0, reply.size, "audio/wav");
+            if (hasProcessed && !output) {
+              output = wave;
               return;
             }
             const take = {
               id: nextId.current++,
-              wav: reply.slice(0, reply.size, "audio/wav"),
+              wav: output ?? wave,
+              processed: hasProcessed ? wave : null,
               manifest,
               trace,
               f0Requested: options.capture_f0 === true,
@@ -304,6 +333,8 @@ export default function ReplayPanel({
               trace = message.f0_trace ?? null;
               features = message.features ?? [];
               layer = message.layer ?? null;
+              hasProcessed = message.processed_wave === true;
+              if (hasProcessed !== (options.capture_processed === true)) fail("network");
             } else if (message.type === "progress" && message.progress.engine_ready) {
               setPhase("converting");
               setPercent(
@@ -358,6 +389,17 @@ export default function ReplayPanel({
       </Suspense>
     );
   }
+  if (acoustics) {
+    return (
+      <Suspense fallback={<p role="status">{t.loading}</p>}>
+        <AcousticsPanel
+          mode={acoustics.mode}
+          initialFiles={acoustics.files}
+          onBack={() => setAcoustics(null)}
+        />
+      </Suspense>
+    );
+  }
   if (layerTake?.layer) {
     const reference = takes.find(
       (take) =>
@@ -407,6 +449,21 @@ export default function ReplayPanel({
     setTakes([]);
     nextId.current = 1;
     setError("");
+  };
+  const compareAcoustics = async (take: Take, mode: AnalysisMode) => {
+    if (!file) return;
+    try {
+      const files = {
+        raw: file,
+        processed: take.processed
+          ? new File([take.processed], "rvc-hubert-input.wav", { type: "audio/wav" })
+          : undefined,
+        output: await alignedReplayWave(take),
+      };
+      setAcoustics({ mode, files });
+    } catch {
+      setError("wave");
+    }
   };
 
   return (
@@ -549,6 +606,18 @@ export default function ReplayPanel({
           {t.replayCaptureF0}
         </label>
       ) : null}
+      {allowProcessed ? (
+        <label>
+          <input
+            type="checkbox"
+            checked={captureProcessed}
+            disabled={active}
+            onChange={(event) => setCaptureProcessed(event.target.checked)}
+            data-testid="replay-capture-processed"
+          />{" "}
+          {t.replayCaptureProcessed}
+        </label>
+      ) : null}
       {layers ? (
         <div className="stack">
           <div className="row">
@@ -565,7 +634,13 @@ export default function ReplayPanel({
                   <option key={layer} value={layer}>
                     {layer < 12
                       ? `HuBERT ${layer + 1}`
-                      : ["RMVPE log-mel", "RMVPE salience", "Synth encoder", "Synth flow"][layer - 12]}
+                      : [
+                          "RMVPE log-mel",
+                          "RMVPE salience",
+                          "Synth encoder",
+                          "Synth flow",
+                          "Synth generator pre",
+                        ][layer - 12]}
                   </option>
                 ))}
               </select>
@@ -676,6 +751,19 @@ export default function ReplayPanel({
                 </p>
                 <div className="row">
                   <button onClick={() => saveBlob(wav, `rvc-replay-${id}.wav`)}>{t.replaySaveWav}</button>
+                  {take.processed && (
+                    <button
+                      onClick={() => take.processed && saveBlob(take.processed, `rvc-hubert-input-${id}.wav`)}
+                    >
+                      {t.replaySaveProcessed}
+                    </button>
+                  )}
+                  <button disabled={active} onClick={() => void compareAcoustics(take, "spectrogram")}>
+                    {t.replayCompareSpectrogram}
+                  </button>
+                  <button disabled={active} onClick={() => void compareAcoustics(take, "formants")}>
+                    {t.replayCompareFormants}
+                  </button>
                   {layer && (
                     <button
                       data-testid="replay-view-layer"
