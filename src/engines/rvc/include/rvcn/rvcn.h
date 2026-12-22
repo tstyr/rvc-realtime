@@ -272,6 +272,11 @@ RVCN_API int rvcn_stream_get_info(const rvcn_stream* s, rvcn_stream_info* info);
  *     call allocates nothing.
  * On RVCN_ERR_RUNTIME (a backend failure) the chunk being converted is lost; call rvcn_stream_reset before going on. */
 RVCN_API int rvcn_stream_process(rvcn_stream* s, const float* in, int32_t n_in, float* out, int32_t out_capacity, int32_t* n_out);
+/* CPU/DirectML: like process(), with equally long and time-aligned raw (RMVPE) and HuBERT lanes.
+ * Start on a fresh/reset stream and supply both lanes on every nonempty call until reset. Flush
+ * pads both with zeros. Old process() calls on a regular stream retain their behavior. */
+RVCN_API int rvcn_stream_process_features(rvcn_stream* s, const float* raw, const float* hubert, int32_t n_in,
+                                          float* out, int32_t out_capacity, int32_t* n_out);
 /* End of the input: behaves like rvcn_stream_process with the smallest number of zero samples after which everything
  * that corresponds to the input accepted so far has been converted (the partial chunk is completed, and the tail held
  * back by latency_sec comes out).  The zeros count as input in rvcn_stream_position.  Output is written like in

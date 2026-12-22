@@ -70,6 +70,7 @@ pub(super) async fn capabilities(
         "replay_f0": true,
         "index_explorer": true,
         "replay_features": true,
+        "replay_formant": true,
     })))
 }
 

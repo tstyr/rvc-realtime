@@ -240,9 +240,10 @@ class Pipeline {
   // window: `window_samples` floats.  out: `out_samples` floats at `sr`.
   // rnd / noise: optional externally supplied standard-normal noise (verification);
   // sizes rnd_floats() and noise_floats().
-  void process_window(const float* window, float* out, const float* rnd = nullptr, const float* noise = nullptr) {
+  void process_window(const float* window, float* out, const float* rnd = nullptr, const float* noise = nullptr,
+                      const float* hubert_window = nullptr) {
     double t0 = now_ms();
-    hubert_->infer(window);
+    hubert_->infer(hubert_window ? hubert_window : window);
     const float* h = hubert_->output();
     for (int t = 0; t < T; ++t) {
       int s = t / 2;

@@ -11,6 +11,7 @@ export interface DebugCapabilities {
   replay_f0?: boolean;
   index_explorer?: boolean;
   replay_features?: boolean;
+  replay_formant?: boolean;
 }
 
 export interface ReplayOptions {
@@ -19,6 +20,7 @@ export interface ReplayOptions {
   pitch_shift?: number;
   index_ratio?: number;
   protect?: number;
+  formant_shift?: number;
   capture_f0?: boolean;
   capture_features?: boolean;
 }
@@ -63,6 +65,8 @@ export interface ReplayManifest {
   elapsed_ms: number;
   process_ms: number;
   build_ms: number;
+  formant_ms?: number;
+  formant_shift?: number;
   chunks: number;
 }
 

@@ -118,10 +118,12 @@ export default function ReplayPanel({
   onBack,
   allowF0,
   allowFeatures,
+  allowFormant,
 }: {
   onBack: () => void;
   allowF0: boolean;
   allowFeatures: boolean;
+  allowFormant: boolean;
 }) {
   const t = debugText(useStore((s) => s.lang));
   const connected = useStore((s) => s.connected);
@@ -131,6 +133,7 @@ export default function ReplayPanel({
   const [file, setFile] = useState<File | null>(null);
   const [backend, setBackend] = useState("");
   const [values, setValues] = useState({ pitch_shift: "", index_ratio: "", protect: "" });
+  const [formantShift, setFormantShift] = useState("0");
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState("");
   const [percent, setPercent] = useState(0);
@@ -168,6 +171,14 @@ export default function ReplayPanel({
     if (allowF0 && captureF0) options.capture_f0 = true;
     if (allowFeatures && captureFeatures) options.capture_features = true;
     if (allowFeatures && modelId) options.model_id = modelId;
+    if (allowFormant && formantShift !== "") {
+      const value = Number(formantShift);
+      if (!Number.isFinite(value) || value < -3 || value > 3) {
+        setError("invalid_argument");
+        return;
+      }
+      options.formant_shift = value;
+    }
     if (backend === "cpu" || backend === "directml") options.backend = backend;
     for (const { key, min, max } of overrides) {
       if (values[key] === "") continue;
@@ -389,6 +400,22 @@ export default function ReplayPanel({
             />
           </label>
         ))}
+        {allowFormant ? (
+          <label>
+            {t.replayFormant}{" "}
+            <input
+              type="number"
+              min={-3}
+              max={3}
+              step={0.25}
+              value={formantShift}
+              placeholder="0"
+              disabled={active}
+              data-testid="replay-formant"
+              onChange={(e) => setFormantShift(e.target.value)}
+            />
+          </label>
+        ) : null}
       </div>
       {allowF0 ? (
         <label>
@@ -449,6 +476,11 @@ export default function ReplayPanel({
                   {(manifest.output_frames / manifest.sample_rate).toFixed(2)} s
                 </p>
                 <div className="row muted" data-testid="replay-take-settings">
+                  {manifest.formant_shift !== undefined ? (
+                    <span>
+                      {t.replayFormant} {manifest.formant_shift}
+                    </span>
+                  ) : null}
                   <span>
                     {t.replayPitch}{" "}
                     {manifest.has_f0 ? (manifest.settings.model?.pitch_shift ?? t.none) : t.none}
@@ -469,6 +501,9 @@ export default function ReplayPanel({
                 <p className="muted">
                   {t.buildTime} {manifest.build_ms.toFixed(1)} ms · {t.replayTotalProcessing}{" "}
                   {manifest.process_ms.toFixed(1)} ms
+                  {manifest.formant_ms
+                    ? ` · ${t.replayFormantTime} ${manifest.formant_ms.toFixed(1)} ms`
+                    : ""}
                 </p>
                 <div className="row">
                   <button onClick={() => saveBlob(wav, `rvc-replay-${id}.wav`)}>{t.replaySaveWav}</button>

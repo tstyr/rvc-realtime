@@ -17,6 +17,7 @@ pub use trace::ReplayF0Trace;
 use trace::TraceBuilder;
 mod features;
 use features::{FeatureTrace, ReplayFeatureFrame};
+mod formant;
 
 pub const MAX_REPLAY_SECONDS: usize = 30;
 const SEED: u64 = 42;
@@ -29,6 +30,7 @@ pub struct ReplayOptions {
     pub pitch_shift: Option<f64>,
     pub index_ratio: Option<f64>,
     pub protect: Option<f64>,
+    pub formant_shift: Option<f64>,
     pub capture_f0: bool,
     pub capture_features: bool,
 }
@@ -49,6 +51,8 @@ pub struct ReplayManifest {
     pub elapsed_ms: f64,
     pub process_ms: f64,
     pub build_ms: f64,
+    pub formant_ms: f64,
+    pub formant_shift: f64,
     pub seed: u64,
     pub backend: &'static str,
     pub description: String,
@@ -134,6 +138,13 @@ fn append_output(
     Ok(())
 }
 
+fn prepare_input(block: &mut [f32], gain: f32, gate: &mut NoiseGate, threshold: Option<f32>) {
+    for sample in &mut *block {
+        *sample *= gain;
+    }
+    gate.process_input(block, threshold);
+}
+
 impl ServerCore {
     /// Run on a dedicated, short-lived thread. Engine creation may set that thread's CPU affinity.
     pub fn replay(
@@ -147,6 +158,12 @@ impl ServerCore {
         if !valid_size(sample_rate, input.len()) {
             return Err(ServerCoreError::invalid(
                 "invalid replay sample rate or duration",
+            ));
+        }
+        let formant_shift = options.formant_shift.unwrap_or(0.0);
+        if !(-3.0..=3.0).contains(&formant_shift) {
+            return Err(ServerCoreError::invalid(
+                "formant shift must be between -3 and 3",
             ));
         }
         let mut digest = Sha256::new();
@@ -275,6 +292,22 @@ impl ServerCore {
             ((info.latency_sec + info.context_sec + info.chunk_sec) * 1000.0).ceil() as u32;
         let mut gate = NoiseGate::default();
         gate.set_rates(sample_rate, sample_rate);
+        let (warped, formant_ms) = if formant_shift != 0.0 {
+            let prep_start = Instant::now();
+            let mut prepared = input.clone();
+            let mut pre_gate = gate.clone();
+            for block in prepared.chunks_mut(block_len) {
+                ensure_current()?;
+                prepare_input(block, in_gain, &mut pre_gate, threshold);
+            }
+            let warped = formant::warp(&prepared, sample_rate, formant_shift, &stopped);
+            ensure_current()?;
+            let warped = warped
+                .ok_or_else(|| ServerCoreError::new("engine", "formant preprocessing failed"))?;
+            (Some(warped), prep_start.elapsed().as_secs_f64() * 1000.0)
+        } else {
+            (None, 0.0)
+        };
         let input_frames = input.len();
         let mut trace =
             (capture_f0 && info.has_f0).then(|| TraceBuilder::new(input_frames, sample_rate));
@@ -288,13 +321,16 @@ impl ServerCore {
         let process_start = Instant::now();
         for block in input.chunks_mut(block_len) {
             ensure_current()?;
-            for sample in &mut *block {
-                *sample *= in_gain;
-            }
-            gate.process_input(block, threshold);
+            prepare_input(block, in_gain, &mut gate, threshold);
+            let converted = if let Some(warped) = &warped {
+                let first = current.processed_frames;
+                engine.process_with_features(block, &warped[first..first + block.len()])?
+            } else {
+                engine.process(block)?
+            };
             append_output(
                 &mut output,
-                engine.process(block)?,
+                converted,
                 limit,
                 &mut gate,
                 mute_after_ms,
@@ -361,6 +397,8 @@ impl ServerCore {
                 elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
                 process_ms,
                 build_ms: info.build_ms,
+                formant_ms,
+                formant_shift,
                 seed: SEED,
                 backend: info.backend.name(),
                 description: info.description,
