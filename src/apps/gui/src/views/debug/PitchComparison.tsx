@@ -1,15 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { DebugPitchSnapshot, DebugSample } from "../../api/debug";
 import { useStore } from "../../store";
+import { pitchNote } from "./pitchNote";
 import { debugText } from "./strings";
 
 type Scale = "hz" | "log" | "note";
-
-function note(hz: number): string {
-  const midi = Math.round(69 + 12 * Math.log2(hz / 440));
-  const name = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"][((midi % 12) + 12) % 12];
-  return `${name}${Math.floor(midi / 12) - 1}`;
-}
 
 function deltaCents(raw: number, conditioned: number): number | null {
   return raw > 0 && conditioned > 0 ? 1200 * Math.log2(conditioned / raw) : null;
@@ -59,7 +54,7 @@ function draw(canvas: HTMLCanvasElement, pitch: DebugPitchSnapshot, cursor: numb
     ctx.moveTo(left, position);
     ctx.lineTo(left + plotWidth, position);
     ctx.stroke();
-    ctx.fillText(scale === "note" ? note(hz) : `${Math.round(hz)} Hz`, 2, position + 4);
+    ctx.fillText(scale === "note" ? pitchNote(hz) : `${Math.round(hz)} Hz`, 2, position + 4);
   }
   ctx.fillText(`${(start / pitch.sample_rate).toFixed(2)} s`, left, height - 5);
   ctx.textAlign = "right";
@@ -150,7 +145,7 @@ export function PitchComparison({ samples, shift }: { samples: DebugSample[]; sh
       ? t.none
       : hz === 0
         ? t.unvoiced
-        : `${hz.toFixed(1)} Hz${scale === "note" ? ` · ${note(hz)}` : ""}`;
+        : `${hz.toFixed(1)} Hz${scale === "note" ? ` · ${pitchNote(hz)}` : ""}`;
   return (
     <section className="stack" data-testid="debug-pitch-comparison">
       <div className="row between">

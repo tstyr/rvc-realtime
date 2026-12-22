@@ -127,13 +127,13 @@ function pitchAt(
   return 0;
 }
 
-export function pitchTrack(wave: Wave): PitchTrack {
+export function pitchTrack(wave: Wave, includeFormants = true): PitchTrack {
   const { rate, samples } = wave;
   const hop = Math.round(rate * 0.01);
   const window = Math.round(rate * 0.035);
   const frames = 1 + Math.floor((samples.length - window) / hop);
   const f0_hz = new Float32Array(frames);
-  const formants_hz = new Float32Array(frames * 3);
+  const formants_hz = new Float32Array(includeFormants ? frames * 3 : 0);
   const difference = new Float64Array(Math.floor(rate / 60) + 1);
   const order = Math.round(rate / 1000) + 2;
   const spectrumBins = Math.floor(Math.min(4500, rate * 0.47) / 25) + 1;
@@ -157,7 +157,7 @@ export function pitchTrack(wave: Wave): PitchTrack {
     const pitch = pitchAt(samples, start, window, rate, difference);
     f0_hz[frame] = pitch;
     // Sparse harmonics and unvoiced frames make this LPC estimate unreliable.
-    if (pitch === 0 || pitch > 330) continue;
+    if (!includeFormants || pitch === 0 || pitch > 330) continue;
     for (let i = 0; i < window; i++)
       windowed[i] = (samples[start + i]! - 0.97 * (samples[start + i - 1] ?? 0)) * weights[i]!;
     for (let lag = 0; lag <= order; lag++) {
