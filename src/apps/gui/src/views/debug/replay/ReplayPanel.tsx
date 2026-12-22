@@ -13,6 +13,7 @@ import type { PitchPairRequest } from "../acoustics/pitchPair";
 import { saveBlob } from "../export";
 import { debugText } from "../strings";
 import RecordInput from "./RecordInput";
+import LiveFormantSettings from "./LiveFormantSettings";
 
 interface Take {
   id: number;
@@ -145,6 +146,7 @@ export default function ReplayPanel({
   const connected = useStore((s) => s.connected);
   const busy = useStore((s) => s.status?.state === "running" || s.status?.state === "loading");
   const settings = useStore((s) => s.settings);
+  const allowLiveFormant = useStore((s) => s.info?.capabilities.live_formant === true);
   const models = useStore((s) => s.models);
   const [file, setFile] = useState<File | null>(null);
   const [recorded, setRecorded] = useState<File | null>(null);
@@ -439,6 +441,12 @@ export default function ReplayPanel({
       <p className="muted">{t.replayLimits}</p>
       {busy ? <p className="notice">{t.replayStopLive}</p> : null}
       {!(modelId || settings?.model_id) ? <p className="muted">{t.replaySelectModel}</p> : null}
+      {allowLiveFormant && (
+        <LiveFormantSettings
+          key={settings?.model_id}
+          replayShift={modelId && modelId !== settings?.model_id ? null : formantShift}
+        />
+      )}
       <label className="debug-file">
         <span>{t.raw}</span>
         <input

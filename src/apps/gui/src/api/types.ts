@@ -24,6 +24,8 @@ export interface ModelSettings {
   speaker_id: number;
   /** 0〜0.5 (0.5 = 無効)。 */
   protect: number;
+  live_formant_shift?: number;
+  live_formant_adaptive?: boolean;
 }
 
 export interface GlobalSettings {
@@ -117,6 +119,9 @@ export interface EngineStatus {
   n_speakers: number;
   build_ms: number;
   latency_sec: number;
+  formant_delay_sec?: number;
+  live_formant_shift?: number | null;
+  live_formant_limited?: boolean;
   resample_delay_sec: number;
   chunk_sec: number;
   index: {
@@ -299,7 +304,13 @@ export interface Info {
   max_icon_bytes: number;
   path_import: boolean;
   /** exclusive_mode: 音声デバイスを排他モードで開けるサーバか (古いサーバには無い)。 */
-  capabilities: { index: boolean; protect: boolean; icon: boolean; exclusive_mode?: boolean };
+  capabilities: {
+    index: boolean;
+    protect: boolean;
+    icon: boolean;
+    exclusive_mode?: boolean;
+    live_formant?: boolean;
+  };
   defaults: { model: ModelSettings; global: GlobalSettings };
 }
 

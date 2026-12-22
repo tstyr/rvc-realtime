@@ -37,6 +37,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod formant;
 mod replay;
 pub use replay::{MAX_REPLAY_SECONDS, ReplayF0Trace, ReplayOptions, ReplayProgress, ReplayResult};
 mod index_explorer;
@@ -155,8 +156,11 @@ pub struct EngineStatus {
     pub n_speakers: u32,
     /// エンジンの構築にかかった時間 (モデルの読み込みを含む)。
     pub build_ms: f64,
-    /// エンジンが加える遅延 (秒) = クロスフェード + SOLA + 周波数変換の遅延 (`resample_delay_sec`)。
+    /// エンジンが加える遅延 (秒) = クロスフェード + SOLA + 周波数変換 + 有効なフォルマント前処理。
     pub latency_sec: f64,
+    pub formant_delay_sec: f64,
+    pub live_formant_shift: Option<f64>,
+    pub live_formant_limited: bool,
     /// 入力側 + 出力側の周波数変換の群遅延 (秒。どちらも変換なしなら 0)。
     pub resample_delay_sec: f64,
     /// このエンジンのチャンク長 (秒)。
@@ -1533,19 +1537,31 @@ impl ServerCore {
         self.change(|d| {
             let mut next_model = d.model_settings.clone();
             if !model_patch.is_empty() {
-                let Some(meta) = meta.as_ref().filter(|m| d.model.as_deref() == Some(m.id.as_str())) else {
+                let Some(meta) = meta
+                    .as_ref()
+                    .filter(|m| d.model.as_deref() == Some(m.id.as_str()))
+                else {
                     return Err(ServerCoreError::new(
                         "conflict",
-                        "no model is selected: pitch_shift, index_ratio, chunk_sec, context_sec, speaker_id and protect are stored per model",
+                        "select a model before editing its settings",
                     ));
                 };
                 let (next, keys) = settings::patched(&d.model_settings, &model_patch)?;
                 next.validate(Some(meta.n_speakers))?;
                 // index を持つ構成と持たない構成が入れ替わるか (GPU で index_ratio が 0 をまたぐとき)
-                let index_swap = index_in_engine(&d.global.backend, d.index_rev, d.model_settings.index_ratio)
-                    != index_in_engine(&d.global.backend, d.index_rev, next.index_ratio);
+                let index_swap =
+                    index_in_engine(&d.global.backend, d.index_rev, d.model_settings.index_ratio)
+                        != index_in_engine(&d.global.backend, d.index_rev, next.index_ratio);
                 changed.extend(keys.into_iter().map(|k| {
-                    let e = if k == "index_ratio" && index_swap { Effect::Rebuild } else { ModelSettings::effect(&k, gpu) };
+                    let formant_swap = k == "live_formant_shift"
+                        && matches!(d.global.backend.as_str(), "cpu" | "directml")
+                        && (d.model_settings.live_formant_shift == 0.0)
+                            != (next.live_formant_shift == 0.0);
+                    let e = if (k == "index_ratio" && index_swap) || formant_swap {
+                        Effect::Rebuild
+                    } else {
+                        ModelSettings::effect(&k, gpu)
+                    };
                     (k, e)
                 }));
                 next_model = next;
@@ -1555,7 +1571,13 @@ impl ServerCore {
             if let Some(backend) = rvcn::Backend::from_name(&next_global.backend) {
                 let st = rvcn::backend_status(backend);
                 if !st.available {
-                    return Err(ServerCoreError::new("unsupported", format!("backend '{}' is not available: {}", next_global.backend, st.reason)));
+                    return Err(ServerCoreError::new(
+                        "unsupported",
+                        format!(
+                            "backend '{}' is not available: {}",
+                            next_global.backend, st.reason
+                        ),
+                    ));
                 }
             }
             changed.extend(keys.into_iter().map(|k| {
@@ -2075,6 +2097,7 @@ struct EngineKey {
     speaker: Option<u32>,
     /// エンジンに持たせる index の版 (持たせないなら None)。[`index_in_engine`] 参照。
     index: Option<u64>,
+    live_formant: bool,
 }
 
 impl EngineKey {
@@ -2094,6 +2117,8 @@ impl EngineKey {
             gpu: g.gpu_device,
             speaker: (g.backend != "cpu").then_some(m.speaker_id),
             index: index_in_engine(&g.backend, d.index_rev, m.index_ratio),
+            live_formant: m.live_formant_shift != 0.0
+                && matches!(g.backend.as_str(), "cpu" | "directml"),
         }
     }
 
@@ -2272,6 +2297,7 @@ struct Worker {
     engine_epoch: u64,
     desired: Desired,
     engine: Option<(EngineKey, rvcn::Engine)>,
+    formant: Option<formant::LiveFormant>,
     io: Option<Io>,
     /// 素通し用 (入力レート → 出力レート)。素通しはエンジンを通らないので、ここだけ自前で変換する。
     pass: Option<Resampler>,
@@ -2324,6 +2350,7 @@ impl Worker {
             engine_epoch: 0,
             desired,
             engine: None,
+            formant: None,
             io: None,
             pass: None,
             rates: (0, 0),
@@ -2791,6 +2818,7 @@ impl Worker {
     }
 
     fn close_io(&mut self) {
+        self.formant = None;
         self.shared.port.set_input_enabled(false);
         self.io = None;
     }
@@ -3074,6 +3102,11 @@ impl Worker {
                     self.shared
                         .speaker_rebuild
                         .store(info.speaker_needs_rebuild, Ordering::Relaxed);
+                    let formant_delay_sec = if key.live_formant {
+                        formant::delay_sec(info.in_sample_rate)
+                    } else {
+                        0.0
+                    };
                     let es = EngineStatus {
                         model: model.clone(),
                         backend: key.backend.clone(),
@@ -3084,7 +3117,10 @@ impl Worker {
                         has_f0: info.has_f0,
                         n_speakers: info.n_speakers,
                         build_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                        latency_sec: round_sec(info.latency_sec),
+                        latency_sec: round_sec(info.latency_sec + formant_delay_sec),
+                        formant_delay_sec: round_sec(formant_delay_sec),
+                        live_formant_shift: key.live_formant.then_some(0.0),
+                        live_formant_limited: false,
                         resample_delay_sec: round_sec(
                             info.resample_delay_in_sec + info.resample_delay_out_sec,
                         ),
@@ -3121,6 +3157,7 @@ impl Worker {
                     );
                     self.rates = (info.in_sample_rate, info.out_sample_rate);
                     self.pass = None;
+                    self.formant = None;
                     self.engine = Some((key, engine));
                     rebuilt = true;
                 }
@@ -3234,7 +3271,7 @@ impl Worker {
         let id = session.map(|s| s.0);
         let new_session = id != self.session;
         self.session = id;
-        let Some((_, engine)) = self.engine.as_mut() else {
+        let Some((key, engine)) = self.engine.as_mut() else {
             return;
         };
         if (in_rate, out_rate) != self.rates {
@@ -3246,11 +3283,18 @@ impl Worker {
                 Ok(info) => {
                     self.rates = (in_rate, out_rate);
                     self.pass = None;
+                    self.formant = None;
+                    let formant_delay_sec = if key.live_formant {
+                        formant::delay_sec(in_rate)
+                    } else {
+                        0.0
+                    };
                     self.set_status(|s| {
                         if let Some(es) = s.engine.as_mut() {
                             es.in_sample_rate = info.in_sample_rate;
                             es.out_sample_rate = info.out_sample_rate;
-                            es.latency_sec = round_sec(info.latency_sec);
+                            es.latency_sec = round_sec(info.latency_sec + formant_delay_sec);
+                            es.formant_delay_sec = round_sec(formant_delay_sec);
                             es.resample_delay_sec =
                                 round_sec(info.resample_delay_in_sec + info.resample_delay_out_sec);
                         }
@@ -3264,6 +3308,7 @@ impl Worker {
         } else if new_session && id.is_some() {
             // 新しいクライアント: 変換の履歴を消して始める
             let _ = engine.reset();
+            self.formant = None;
             self.gate.reset();
             if let Some(p) = self.pass.as_mut() {
                 p.reset();
@@ -3346,6 +3391,7 @@ impl Worker {
         if self.engine.is_none() {
             return; // sync_rates が失敗して止めた
         }
+        let dropped_before = self.perf.input_dropped_ms;
         let Some(meta) = self.read_block() else {
             return;
         };
@@ -3374,13 +3420,50 @@ impl Worker {
         block.clear();
         let mut error = None;
         let mut core_times = None;
+        let mut effective_formant = None;
+        let mut formant_limited = false;
         if passthrough {
+            if self.formant.take().is_some()
+                && let Some((_, engine)) = self.engine.as_mut()
+            {
+                let _ = engine.reset();
+            }
             if let Some(p) = self.pass.as_mut() {
                 p.process(&self.buf_in, &mut block);
             }
-        } else if let Some((_, engine)) = self.engine.as_mut() {
+        } else if let Some((key, engine)) = self.engine.as_mut() {
             // 1 チャンク分を渡すので、1 チャンク分の出力が返る (周波数変換・SOLA・クロスフェードはエンジンの中)
-            match engine.process(&self.buf_in) {
+            let result = if key.live_formant {
+                let received = engine.position().input_samples;
+                if self
+                    .formant
+                    .as_ref()
+                    .is_none_or(|state| state.received != received as u64)
+                {
+                    self.formant = Some(formant::LiveFormant::new(self.rates.0, self.buf_in.len()));
+                }
+                let parameters = &self.desired.model_settings;
+                let healthy = self.perf.proc_ms_last <= f64::from(chunk_ms) * 0.8
+                    && self.perf.input_queue_ms < f64::from(chunk_ms) * 2.0
+                    && self.perf.input_dropped_ms == dropped_before;
+                let adaptive = parameters.live_formant_adaptive && engine.info().has_f0;
+                let voiced = adaptive && healthy && formant::stable_voicing(engine);
+                let lane = self.formant.as_mut().unwrap();
+                let (raw, filtered) = lane.process(
+                    &self.buf_in,
+                    parameters.live_formant_shift,
+                    adaptive,
+                    healthy,
+                    voiced,
+                );
+                let converted = engine.process_with_features(raw, filtered);
+                effective_formant = Some(lane.shift());
+                formant_limited = !healthy;
+                converted
+            } else {
+                engine.process(&self.buf_in)
+            };
+            match result {
                 Ok(out) => block.extend_from_slice(out),
                 Err(e) => error = Some(e.to_string()),
             }
@@ -3411,9 +3494,15 @@ impl Worker {
         let mute_after_ms = self
             .engine
             .as_ref()
-            .map(|(_, e)| {
+            .map(|(key, e)| {
                 let info = e.info();
-                ((info.latency_sec + info.context_sec + info.chunk_sec) * 1000.0).ceil() as u32
+                let additional = if key.live_formant && !passthrough {
+                    formant::delay_sec(self.rates.0)
+                } else {
+                    0.0
+                };
+                ((info.latency_sec + additional + info.context_sec + info.chunk_sec) * 1000.0)
+                    .ceil() as u32
             })
             .unwrap_or(0)
             .max(chunk_ms);
@@ -3473,6 +3562,10 @@ impl Worker {
         // レベルと計測は毎ブロック更新するが、revision は 4 ブロックに 1 回だけ進める (通知を間引く)
         let mut st = self.shared.status.lock().unwrap();
         st.perf = perf;
+        if let Some(engine) = st.engine.as_mut() {
+            engine.live_formant_shift = effective_formant;
+            engine.live_formant_limited = formant_limited;
+        }
         st.debug_stages = debug_timing.then(|| DebugStages {
             noise_gate_ms: gate_ms,
             hubert_ms: core_times
