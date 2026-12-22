@@ -170,6 +170,10 @@ vcclient-server --listen 0.0.0.0 --allow-lan --https
 モデル、設定、共用モデル、GPU 向けのキャッシュ、ログが入ります。`--data-dir` で場所を変えられます。
 使用量の確認と初期化は、「詳細メニュー」→「データ管理」から行えます。
 
+## Debug Studio
+
+「その他の設定」から「デバッグ」を開き、動作中の推論速度や音声バッファを採取できます。採取方法と計測範囲は [Debug Studio](docs/debug-studio.md) を参照してください。
+
 ## API
 
 画面が行う操作は、すべて REST の API でも行えます。音声は WebSocket で送受信できます。

@@ -490,3 +490,17 @@ p50 / p95 / p99 は直近最大 512 ブロックの値で、標本数は `proc_w
 
 サーバ → クライアント (テキスト): `{"type": "status", ...Status}`。接続直後に 1 回、以降は状態が変わったとき (最短 100 ms 間隔。動作中はレベルと
 計測値が 4 ブロックごとに更新される) と、変化が無くても 1 秒ごと。
+
+## Debug Studio (ループバック限定)
+
+`GET /api/v1/debug/capabilities` は `schema_version`、取得できる `channels`、`sample_interval_ms`、`session_limit_ms` を返す。通常の Host・Origin・トークンの制約に加え、待ち受けと接続元の両方がループバックであることが条件。LAN 待ち受けでは 403 を返す。
+
+`/ws/debug?channel=performance` または `?channel=buffers` を開くと、稼働中の設定で採取を開始する。別の採取が稼働中、変換停止中、設定変更の反映中なら 409 を返す。同時に 1 接続、最長 15 分。クライアントからコマンドを送らず、切断で採取を終える。
+
+| `type` | フィールド |
+| --- | --- |
+| `started` | `schema_version`、`session_id`、`channel`、`context`。文脈には実エンジン、モデルと INDEX の版、適用済み設定、`stream_generation`、入出力の種類が含まれる |
+| `sample` | `session_id`、単調時計の `elapsed_ms`、前回と今回の間に個別の処理時間を採取できなかった `unsampled_blocks`、`snapshot` |
+| `stopped` | `session_id`、`reason` は `stream_changed` または `session_limit` |
+
+`snapshot` は `block_id` と `channel` に加え、`performance` では `timings`、`buffers` では `queues` を含む。測定前または該当しない値は `null`。`block_id` はその時点の変換済みブロック数で、同じ値のままキューだけ変わる場合もある。`unsampled_blocks` は音声の欠落数とは別の指標。処理時間のパーセンタイルには既存の直近最大 512 ブロックを用いる。採取データに PCM、内部特徴、ファイルパスは含まれない。

@@ -14,3 +14,5 @@ flowchart LR
 ```
 
 エンジンはリサンプリング、チャンクと履歴、ContentVec、index 検索、RMVPE、RVC 合成、SOLA を扱います。バックエンドによりグラフの分割が変わります。[コア API](../src/engines/rvc/docs/core_api.md) と [サーバー API](../src/apps/vcclient-server/docs/api.md) を参照してください。
+
+[Debug Studio](debug-studio.md) の初期実装は、`server-core` が公開する稼働統計を専用のローカル WebSocket から読み出します。音声ワーカーやコア API に採取処理を追加せず、接続を開いた画面が計測の寿命を管理します。

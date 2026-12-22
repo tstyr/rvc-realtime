@@ -207,6 +207,46 @@ fn json_of(r: &(u16, Vec<(String, String)>, Vec<u8>)) -> Value {
     serde_json::from_slice(&r.2).unwrap_or(Value::Null)
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn debug_capabilities_require_auth_and_stopped_capture_is_rejected() {
+    let server = Server::start(
+        "debug-capabilities",
+        &data_dir("no-debug-models"),
+        ServerConfig {
+            token: Some("debug-test-token".into()),
+            ..Default::default()
+        },
+    )
+    .await;
+    let path = "/api/v1/debug/capabilities";
+    let unauthenticated = send(server.addr, "GET", path, vec![], vec![]).await;
+    assert_eq!(unauthenticated.0, 401);
+    let authorized = send(
+        server.addr,
+        "GET",
+        path,
+        vec![("Authorization", "Bearer debug-test-token".into())],
+        vec![],
+    )
+    .await;
+    assert_eq!(authorized.0, 200);
+    assert_eq!(json_of(&authorized)["schema_version"], 1);
+    assert_eq!(
+        json_of(&authorized)["channels"],
+        json!(["performance", "buffers"])
+    );
+    let result = tokio_tungstenite::connect_async(format!(
+        "ws://{}/ws/debug?channel=performance&token=debug-test-token",
+        server.addr
+    ))
+    .await;
+    assert!(matches!(
+        result,
+        Err(tungstenite::Error::Http(response)) if response.status().as_u16() == 409
+    ));
+    server.shutdown().await;
+}
+
 async fn http(
     addr: SocketAddr,
     method: &'static str,

@@ -20,6 +20,7 @@ import type {
   Settled,
   Status,
 } from "./types";
+import type { DebugCapabilities, DebugChannel } from "./debug";
 
 /** API が返したエラー (`error.code` / `error.message`)。通信そのものの失敗は code が "network"。 */
 export class ApiError extends Error {
@@ -284,6 +285,21 @@ export class VcClient {
     return response.blob();
   }
 
+  debugCapabilities(): Promise<DebugCapabilities> {
+    return this.request("GET", "debug/capabilities");
+  }
+
+  openDebugCapture(channel: DebugChannel): WebSocket {
+    const query = new URLSearchParams({ channel });
+    return new WebSocket(this.socketUrl("/ws/debug", query));
+  }
+
+  private socketUrl(path: string, query = new URLSearchParams()): string {
+    if (this.token) query.set("token", this.token);
+    const suffix = query.size > 0 ? `?${query}` : "";
+    return (this.baseUrl || window.location.origin).replace(/^http/, "ws") + path + suffix;
+  }
+
   // ---- 状態通知 (/ws/events)
   /**
    * 状態通知に接続する。切れたら自動でつなぎ直す (1 秒 → 最大 5 秒間隔)。
@@ -294,11 +310,7 @@ export class VcClient {
     let closed = false;
     let retry = 1000;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const origin = this.baseUrl || window.location.origin;
-    const url =
-      origin.replace(/^http/, "ws") +
-      "/ws/events" +
-      (this.token ? `?token=${encodeURIComponent(this.token)}` : "");
+    const url = this.socketUrl("/ws/events");
     const open = () => {
       if (closed) return;
       socket = new WebSocket(url);
