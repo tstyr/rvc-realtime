@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | 0 | 既存の互換性・診断・音声経路修正を統合 | [PR #10](https://github.com/tstyr/rvc-realtime/pull/10) の CPU CI・Windows ZIP とローカル GUI 検査が成功 |
 | 1 | デバッグメニュー、能力の取得、採取と解除 | [PR #11](https://github.com/tstyr/rvc-realtime/pull/11) の [CPU CI](https://github.com/tstyr/rvc-realtime/actions/runs/50817178552)・[Windows build](https://github.com/tstyr/rvc-realtime/actions/runs/50817178345) が成功 |
-| 2 | 推論速度、音声バッファ、F0 比較 | [PR #12](https://github.com/tstyr/rvc-realtime/pull/12) で処理時間・キューの時系列と段別時間を実装。[PR #14](https://github.com/tstyr/rvc-realtime/pull/14) で CPU / DirectML の実推論 F0 採取、[PR #15](https://github.com/tstyr/rvc-realtime/pull/15) で WAV との照合を追加。[PR #30](https://github.com/tstyr/rvc-realtime/pull/30) でビブラートの周期・深さ・欠測の表示を追加。ライブ波形の同時採取は未対応 |
+| 2 | 推論速度、音声バッファ、F0 比較 | [PR #12](https://github.com/tstyr/rvc-realtime/pull/12) で処理時間・キューの時系列と段別時間を実装。[PR #14](https://github.com/tstyr/rvc-realtime/pull/14) で CPU / DirectML の実推論 F0 採取、[PR #15](https://github.com/tstyr/rvc-realtime/pull/15) で WAV との照合を追加。[PR #30](https://github.com/tstyr/rvc-realtime/pull/30) でビブラート比較、[PR #31](https://github.com/tstyr/rvc-realtime/pull/31) でライブ入出力の録音を追加 |
 | 3 | スペクトログラム、フォルマント追跡、リプレイ | [PR #13](https://github.com/tstyr/rvc-realtime/pull/13) の WAV 分析と [PR #16](https://github.com/tstyr/rvc-realtime/pull/16) の CPU／DirectML 再変換。再変換の入出力と HuBERT 入力をそろえて比較する経路を追加 |
 | 4 | INDEX Explorer | [PR #18](https://github.com/tstyr/rvc-realtime/pull/18)。登録済み INDEX の PCA、点／重心の実次元近傍検索、混合・保護の試算を実装。Windows で描画、検索距離、正規化重み、JSON 保存を確認 |
 | 5 | HuBERT 特徴量、モデル間比較、実験管理 | [PR #19](https://github.com/tstyr/rvc-realtime/pull/19) の試行モデル、実特徴、INDEX ヒット、メタデータ履歴。[PR #23](https://github.com/tstyr/rvc-realtime/pull/23) の録音、共通 PCA、距離分布比較。DirectML の INDEX なし融合グラフからの特徴取得と、複数話者の体系的な評価は範囲外 |

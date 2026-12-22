@@ -14,6 +14,7 @@ export interface DebugCapabilities {
   replay_formant?: boolean;
   replay_processed_wave?: boolean;
   replay_window?: boolean;
+  live_waves?: boolean;
   replay_layers?: Partial<Record<"cpu" | "directml", number[]>>;
 }
 

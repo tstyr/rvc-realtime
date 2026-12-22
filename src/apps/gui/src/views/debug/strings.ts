@@ -213,6 +213,17 @@ const en = {
   vibratoRate: "Rate and period",
   vibratoDepth: "Depth",
   vibratoFit: "Periodic fit",
+  liveWavesTitle: "Record live input and output",
+  liveWavesGuide:
+    "Start during local conversion. Up to 10 s of input and converted output stay in memory until you save or delete them. Stop conversion before comparing.",
+  liveWavesStart: "Start live recording",
+  liveWavesFinishing: "Preparing both WAVs…",
+  liveWavesCompare: "Use the recording in F0 comparison",
+  liveWavesSaveInput: "Save input WAV",
+  liveWavesSaveOutput: "Save output WAV",
+  liveWavesFailed:
+    "No recording was created. Start local conversion and wait for audio before stopping the recording.",
+  liveWavesChanged: "The stream changed or dropped samples during recording. Start a new recording.",
   alignedLimits:
     "The time axis starts at the input WAV. Positive delay means the output arrives later. Auto alignment estimates one offset within ±1 s using the level envelope. Error statistics use matched voiced frames. Gaps and padding are excluded.",
   back: "Back to menu",
@@ -500,6 +511,16 @@ const ja: typeof en = {
   vibratoRate: "周波数と周期",
   vibratoDepth: "深さ",
   vibratoFit: "周期成分の割合",
+  liveWavesTitle: "ライブの入出力を録音",
+  liveWavesGuide:
+    "ローカル変換中に開始できます。入力と変換出力を最大 10 秒メモリに保持し、指定したときにだけ WAV を保存します。比較するには変換を停止してください。",
+  liveWavesStart: "ライブ録音を開始",
+  liveWavesFinishing: "入出力 WAV を準備中…",
+  liveWavesCompare: "録音を F0 比較に使う",
+  liveWavesSaveInput: "入力 WAV を保存",
+  liveWavesSaveOutput: "出力 WAV を保存",
+  liveWavesFailed: "録音できませんでした。ローカル変換を開始し、音声が流れてから録音を停止してください。",
+  liveWavesChanged: "録音中に音声経路が変わったか、入力が欠落しました。録音し直してください。",
   alignedLimits:
     "横軸は入力 WAV の先頭が 0 秒です。正の遅れは出力が後に現れることを示します。自動同期は音量包絡から ±1 秒内で単一のずれを推定します。誤差は対応する有声フレームから求め、欠測とパディングを除外します。",
   back: "メニューへ戻る",

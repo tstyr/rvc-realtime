@@ -1,4 +1,4 @@
-//! Read-only snapshots of the active conversion. A consumer samples these outside the audio worker.
+//! Opt-in diagnostic snapshots of active conversion. Consumers read them outside the audio worker.
 use crate::service::{InputKind, OutputKind};
 use crate::{EngineStatus, SettingsView};
 use rvcn::F0Snapshot;
@@ -7,6 +7,10 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, AtomicUsize, Ordering},
 };
+
+mod wave;
+pub use wave::{DebugWaveProbe, DebugWaveState, MAX_DEBUG_WAVE_SECONDS};
+pub(crate) use wave::{WaveCapture, WaveMark};
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

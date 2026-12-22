@@ -9,7 +9,8 @@ use crate::{
     cache,
     debug::{
         DebugChannel, DebugContext, DebugMetrics, DebugPerformanceProbe, DebugPitchProbe,
-        DebugQueues, DebugRingOccupancy, DebugSnapshot, DebugStages, DebugTimings, PitchCapture,
+        DebugQueues, DebugRingOccupancy, DebugSnapshot, DebugStages, DebugTimings, DebugWaveProbe,
+        PitchCapture, WaveCapture, WaveMark,
     },
     device::{self, AudioShared, Capture, Render},
     error::{ServerCoreError, ServerCoreResult},
@@ -408,6 +409,7 @@ struct Shared {
     status: Mutex<Status>,
     debug_performance: Arc<AtomicUsize>,
     debug_pitch: Arc<PitchCapture>,
+    debug_wave: Arc<WaveCapture>,
     offline_debug_active: AtomicBool,
     /// 変換スレッドが反映し終えた世代。
     applied: Mutex<u64>,
@@ -973,6 +975,7 @@ impl ServerCore {
             status: Mutex::new(status),
             debug_performance: Arc::new(AtomicUsize::new(0)),
             debug_pitch: Arc::new(PitchCapture::default()),
+            debug_wave: Arc::new(WaveCapture::default()),
             offline_debug_active: AtomicBool::new(false),
             applied: Mutex::new(0),
             applied_cv: Condvar::new(),
@@ -1932,6 +1935,30 @@ impl ServerCore {
 
     pub fn debug_pitch_probe(&self) -> Option<DebugPitchProbe> {
         self.shared.debug_pitch.subscribe()
+    }
+
+    pub fn debug_wave_probe(&self, context: &DebugContext) -> Option<DebugWaveProbe> {
+        if context.settings.global.passthrough || !self.debug_wave_stream_is_current(context) {
+            return None;
+        }
+        self.shared.debug_wave.arm(
+            (
+                context.engine.in_sample_rate,
+                context.engine.out_sample_rate,
+            ),
+            context.generation,
+            context.audio_session,
+        )
+    }
+
+    pub fn debug_wave_stream_is_current(&self, context: &DebugContext) -> bool {
+        if self.shared.desired.lock().unwrap().generation != context.generation
+            || self.debug_port(context).map(|port| port.session) != context.audio_session
+        {
+            return false;
+        }
+        let status = self.shared.status.lock().unwrap();
+        status.state == State::Running && status.stream_generation == context.stream_generation
     }
 
     /// Capture one channel for the same configuration and stream. None ends the capture.
@@ -3396,6 +3423,19 @@ impl Worker {
             return;
         };
         let t0 = Instant::now();
+        let wave_mark = self.shared.debug_wave.enabled().then(|| WaveMark {
+            block: self.perf.blocks + 1,
+            generation: self.desired.generation,
+            session: self.session,
+            rates: self.rates,
+            drops: (
+                self.mic_dropped + meta.1,
+                self.io
+                    .as_ref()
+                    .map_or(0, |io| io.audio.in_overruns.load(Ordering::Relaxed)),
+            ),
+        });
+        let wave_mark = wave_mark.filter(|mark| self.shared.debug_wave.begin(mark, &self.buf_in));
         let s = &self.desired.global;
         let (in_gain, out_gain, passthrough, chunk_ms) = (
             10f32.powf(s.input_gain_db as f32 / 20.0),
@@ -3525,6 +3565,9 @@ impl Worker {
         }
         let out_db = level_db(&block);
         self.write_block(&block, meta);
+        if let Some(mark) = &wave_mark {
+            self.shared.debug_wave.finish(mark, &block);
+        }
         self.buf_out = block;
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         if self.times.len() < 512 {

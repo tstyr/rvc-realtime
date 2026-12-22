@@ -6,6 +6,7 @@ import { AlignedPitchPlot, type PitchLine, type PitchScale } from "./AlignedPitc
 import { alignedOutput, captureTracks, pitchError, timestamp } from "./alignment";
 import type { PitchPair, PitchPairReply, PitchPairRequest } from "./pitchPair";
 import { estimateVibrato, vibratoSpan } from "./vibrato";
+import LiveWaveRecorder, { type LiveWavePair } from "./LiveWaveRecorder";
 
 type Role = "input" | "output";
 type JobState = "idle" | "working" | "wave" | "trace" | "timeout";
@@ -331,13 +332,17 @@ function Comparison({ result, input, output }: { result: PitchPair; input: File;
 export default function AlignedPitchPanel({
   onBack,
   initialFiles,
+  allowLiveWaves,
 }: {
   onBack: () => void;
   initialFiles?: PitchPairRequest;
+  allowLiveWaves?: boolean;
 }) {
   const t = debugText(useStore((s) => s.lang));
   const busy = useStore((s) => s.status?.state === "running" || s.status?.state === "loading");
   const [files, setFiles] = useState<Partial<PitchPairRequest>>(initialFiles ?? {});
+  const [captureFiles, setCaptureFiles] = useState<LiveWavePair | null>(null);
+  const [pickerVersion, setPickerVersion] = useState(0);
   const [state, setState] = useState<JobState>("idle");
   const [result, setResult] = useState<PitchPair | null>(null);
   const task = useRef<Worker | null>(null);
@@ -419,8 +424,32 @@ export default function AlignedPitchPanel({
       <p className="muted">{t.alignedFiles}</p>
       <p className="muted">{t.wavLimits}</p>
       {busy ? <p className="notice">{t.stopForAnalysis}</p> : null}
+      {allowLiveWaves && (
+        <LiveWaveRecorder
+          canUse={!busy && state !== "working"}
+          onUse={(pair) => {
+            setCaptureFiles(pair);
+            setFiles({ ...pair, profile: files.profile });
+            setPickerVersion((version) => version + 1);
+            setState("idle");
+            setResult(null);
+          }}
+          onDelete={(pair) => {
+            if (captureFiles !== pair) return;
+            setCaptureFiles(null);
+            setFiles((current) => ({
+              ...current,
+              input: current.input === pair.input ? undefined : current.input,
+              output: current.output === pair.output ? undefined : current.output,
+            }));
+            setState("idle");
+            setResult(null);
+            stop();
+          }}
+        />
+      )}
       {(["input", "output", "trace"] as const).map((role) => (
-        <label className="debug-file" key={role}>
+        <label className="debug-file" key={`${pickerVersion}-${role}`}>
           <span>{roles[role]}</span>
           <input
             type="file"
@@ -433,8 +462,10 @@ export default function AlignedPitchPanel({
               setState("idle");
             }}
           />
-          {initialFiles?.[role] && initialFiles[role] === files[role] ? (
-            <small className="muted">{initialFiles[role].name}</small>
+          {files[role] &&
+          (initialFiles?.[role] === files[role] ||
+            (role !== "trace" && captureFiles?.[role] === files[role])) ? (
+            <small className="muted">{files[role].name}</small>
           ) : null}
         </label>
       ))}

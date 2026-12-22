@@ -34,6 +34,7 @@ mod debug;
 mod index_explorer;
 mod replay;
 pub mod tls;
+mod wave_capture;
 
 #[derive(Clone, Debug)]
 pub struct ServerConfig {
@@ -1692,6 +1693,7 @@ pub fn router(server_core: Arc<ServerCore>, cfg: ServerConfig, addr: SocketAddr)
         .route("/ws/events", get(ws_events))
         .route("/ws/debug", get(debug::capture))
         .route("/ws/replay", get(replay::upgrade))
+        .route("/ws/debug/waves", get(wave_capture::upgrade))
         .route("/ws/index-explorer", get(index_explorer::upgrade))
         .fallback(fallback)
         // 既定の本文上限 (アップロード以外): 1 MiB

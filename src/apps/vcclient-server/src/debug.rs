@@ -73,6 +73,7 @@ pub(super) async fn capabilities(
         "replay_formant": true,
         "replay_processed_wave": true,
         "replay_window": true,
+        "live_waves": true,
         "replay_layers": { "cpu": (0..=16).collect::<Vec<_>>(), "directml": [12] },
     })))
 }
