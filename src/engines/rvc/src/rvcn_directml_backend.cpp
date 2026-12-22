@@ -161,8 +161,7 @@ extern "C" int rvcn_directml_create(const rvcn_backend_params* p, rvcn_backend_i
     po.speaker = p->speaker;
     po.pitch = p->pitch_semitones;
     if (p->seed) po.seed = p->seed;
-    // device < 0: the first hardware adapter in DXGI order; otherwise that index among the hardware adapters
-    b->dev = std::make_unique<dml::Device>(std::string(), p->device < 0 ? 0 : p->device);
+    b->dev = std::make_unique<dml::Device>(std::string(), p->device);
     const double t_dev = dml::qpc_ms();
     const bool with_index = p->index_path && *p->index_path;
     std::shared_ptr<FeatureIndex> index;

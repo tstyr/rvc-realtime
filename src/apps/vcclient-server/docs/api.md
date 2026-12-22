@@ -167,7 +167,7 @@ SOLA、index 検索) はコア API の中で行われ、設定項目の名前と
 | `f0_mode` | "rolling" | "rolling" / "full" | rebuild |
 | `threads` | 4 | 1〜64 (CPU バックエンド) | rebuild |
 | `cpu_affinity` | [] | スレッドを固定する論理 CPU の並び (空: 固定しない) | rebuild |
-| `gpu_device` | null | GPU の番号 | rebuild |
+| `gpu_device` | null | GPU の番号。DirectML の null は Windows の高パフォーマンス順、指定した番号は DXGI の通常列挙順 | rebuild |
 | `crossfade_sec` | 0.05 | 0.01〜0.50 (`chunk_sec` より長ければ `chunk_sec` に丸める) | rebuild |
 | `sola_sec` | 0.01 | 0〜0.10 | rebuild |
 | `input_gain_db`, `output_gain_db` | 0 | −60〜24 | immediate |
