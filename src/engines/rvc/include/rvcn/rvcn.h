@@ -253,6 +253,30 @@ typedef struct rvcn_f0_snapshot {
   rvcn_f0_frame frames[RVCN_F0_SNAPSHOT_MAX_FRAMES];
 } rvcn_f0_snapshot;
 
+enum {
+  RVCN_LAYER_HUBERT_FIRST = 0, RVCN_LAYER_HUBERT_LAST = 11,
+  RVCN_LAYER_RMVPE_MEL = 12, RVCN_LAYER_RMVPE_SALIENCE = 13,
+  RVCN_LAYER_SYNTH_ENCODER = 14, RVCN_LAYER_SYNTH_FLOW = 15,
+  RVCN_LAYER_SAMPLE_ROWS = 24, RVCN_LAYER_SAMPLE_COLUMNS = 48, RVCN_LAYER_HISTOGRAM_BINS = 24
+};
+
+typedef struct rvcn_layer_snapshot {
+  uint32_t struct_size;
+  int32_t layer;
+  int32_t rows, columns, sampled_rows, sampled_columns, hop_samples;
+  int64_t first_sample, chunk;  /* 16 kHz input coordinate and 1-based native chunk */
+  uint32_t finite, nan, infinite;
+  double minimum, maximum, mean, stddev, norm, capture_ms;
+  uint32_t histogram[RVCN_LAYER_HISTOGRAM_BINS];
+  float values[RVCN_LAYER_SAMPLE_ROWS * RVCN_LAYER_SAMPLE_COLUMNS]; /* row-major */
+} rvcn_layer_snapshot;
+
+/* One opt-in snapshot of the first chunk whose input midpoint reaches sample_16k.
+ * CPU supports all listed tensors. DirectML supports the host RMVPE mel input.
+ * A new request replaces the old snapshot. Reset clears both. */
+RVCN_API int rvcn_stream_arm_layer(rvcn_stream* s, int32_t layer, int64_t sample_16k);
+RVCN_API int rvcn_stream_get_layer(const rvcn_stream* s, rvcn_layer_snapshot* out);
+
 RVCN_API void rvcn_stream_config_init(rvcn_stream_config* cfg);
 RVCN_API int rvcn_stream_create(const rvcn_stream_config* cfg, rvcn_stream** out);
 RVCN_API void rvcn_stream_destroy(rvcn_stream* s);

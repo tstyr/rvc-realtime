@@ -1,4 +1,5 @@
 #include "../src/rvcn_f0_snapshot.hpp"
+#include "rvcn/layer_capture.hpp"
 
 #include <array>
 #include <cstdio>
@@ -50,4 +51,22 @@ int main() {
   rvcn::debug::copy_f0_frames(snap, 0, 28800, 28800, 181, 180, 136, false,
                              conditioning.data(), raw, coarse);
   check(snap.frame_count == 0, "nonfinite F0 window is discarded");
+
+  rvcn::debug::LayerCapture layer{};
+  layer.data.layer = 5;
+  layer.window_start = -320;
+  const std::array<float, 6> tensor = {0, 2, 4, -2, std::numeric_limits<float>::infinity(),
+                                      std::numeric_limits<float>::quiet_NaN()};
+  layer.capture(4, tensor.data(), 2, 3, 320, 200);
+  check(!layer.data.rows, "only the selected layer is captured");
+  layer.capture(5, tensor.data(), 2, 3, 320, 200);
+  check(layer.data.first_sample == -120 && layer.data.rows == 2 && layer.data.columns == 3,
+        "layer shape and source coordinate");
+  check(layer.data.finite == 4 && layer.data.nan == 1 && layer.data.infinite == 1 &&
+        layer.data.mean == 1 && layer.data.minimum == -2 && layer.data.maximum == 4,
+        "layer finite and nonfinite statistics");
+  check(layer.data.histogram[0] == 1 && layer.data.histogram[RVCN_LAYER_HISTOGRAM_BINS - 1] == 1,
+        "histogram includes both extrema");
+  layer.capture(5, tensor.data(), 1, 2, 160);
+  check(layer.data.rows == 2 && layer.data.values[3] == -2, "capture remains owned until rearmed");
 }

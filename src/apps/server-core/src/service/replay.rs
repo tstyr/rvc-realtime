@@ -18,6 +18,8 @@ use trace::TraceBuilder;
 mod features;
 use features::{FeatureTrace, ReplayFeatureFrame};
 mod formant;
+mod layer;
+use layer::{LayerRequest, ReplayLayer};
 
 pub const MAX_REPLAY_SECONDS: usize = 30;
 const SEED: u64 = 42;
@@ -33,6 +35,7 @@ pub struct ReplayOptions {
     pub formant_shift: Option<f64>,
     pub capture_f0: bool,
     pub capture_features: bool,
+    pub capture_layer: Option<LayerRequest>,
 }
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -74,6 +77,7 @@ pub struct ReplayResult {
     pub output: Vec<f32>,
     pub f0_trace: Option<ReplayF0Trace>,
     pub features: Vec<ReplayFeatureFrame>,
+    pub layer: Option<ReplayLayer>,
 }
 
 fn conflict(message: &str) -> ServerCoreError {
@@ -161,6 +165,15 @@ impl ServerCore {
             ));
         }
         let formant_shift = options.formant_shift.unwrap_or(0.0);
+        let layer = options.capture_layer;
+        if layer.is_some_and(|r| {
+            !(0..=15).contains(&r.layer)
+                || u64::from(r.at_ms) * u64::from(sample_rate) >= input.len() as u64 * 1000
+        }) {
+            return Err(ServerCoreError::invalid(
+                "layer request is outside the replay input",
+            ));
+        }
         if !(-3.0..=3.0).contains(&formant_shift) {
             return Err(ServerCoreError::invalid(
                 "formant shift must be between -3 and 3",
@@ -271,6 +284,9 @@ impl ServerCore {
         ensure_current()?;
         let mut engine = rvcn::Engine::new(&config)?;
         ensure_current()?;
+        if let Some(request) = layer {
+            engine.arm_layer(request.layer, i64::from(request.at_ms) * 16)?;
+        }
         let current_index = || -> ServerCoreResult<()> {
             let meta = self.shared.store.get(&key.model)?;
             if snapshot.index_rev != meta.has_index.then_some(meta.index_rev) {
@@ -388,6 +404,11 @@ impl ServerCore {
                 snapshot.model_settings.pitch_shift,
             )
         });
+        let layer = if layer.is_some() {
+            engine.layer_snapshot()?.map(ReplayLayer::from)
+        } else {
+            None
+        };
         Ok(ReplayResult {
             manifest: ReplayManifest {
                 schema_version: 1,
@@ -421,6 +442,7 @@ impl ServerCore {
             output,
             f0_trace,
             features: features.map_or_else(Vec::new, |trace| trace.frames),
+            layer,
         })
     }
 }

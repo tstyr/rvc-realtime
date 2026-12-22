@@ -31,7 +31,8 @@
 extern "C" int rvcn_directml_create(const rvcn_backend_params*, rvcn_backend_instance*, char*, size_t);
 void rvcn_directml_copy_f0(const void*, int64_t, rvcn_f0_snapshot&);
 bool rvcn_directml_copy_features(const void*, int64_t, rvcn_feature_snapshot&);
-int rvcn_directml_process_features(void*, const float*, const float*, float*, double*, char*, size_t);
+int rvcn_directml_process_features(void*, const float*, const float*, float*, double*, char*, size_t,
+                                   rvcn::debug::LayerCapture*);
 #endif
 #ifdef RVCN_WITH_METAL
 extern "C" int rvcn_metal_create(const rvcn_backend_params*, rvcn_backend_instance*, char*, size_t);
@@ -62,10 +63,11 @@ struct CpuBackend {
 };
 
 int cpu_process_features(void* self, const float* window, const float* feature, float* out,
-                         double* times, char* err, size_t errn) {
+                         double* times, char* err, size_t errn,
+                         rvcn::debug::LayerCapture* capture = nullptr) {
   auto* b = static_cast<CpuBackend*>(self);
   try {
-    b->pipe->process_window(window, out, nullptr, nullptr, feature);
+    b->pipe->process_window(window, out, nullptr, nullptr, feature, capture);
     times[0] = b->pipe->ms_hubert;
     times[1] = b->pipe->ms_f0;
     times[2] = b->pipe->ms_synth;
@@ -285,6 +287,7 @@ struct rvcn_stream {
     }
   };
   std::unique_ptr<FeatureInput> feature;
+  std::unique_ptr<rvcn::debug::LayerCapture> layer;
   std::vector<float> tmp16;  // one piece of converted input
   std::vector<float> blk;    // the chunk being collected (16 kHz)
   size_t fill = 0;
@@ -350,6 +353,7 @@ void clear_state(rvcn_stream* s) {
   s->rs_in.reset();
   s->rs_out.reset();
   s->feature.reset();
+  s->layer.reset();
   s->fill = 0;
   s->oq_head = s->oq_tail = 0;
   s->marks.clear();
@@ -384,24 +388,33 @@ int run_chunk(rvcn_stream* s) {
   char err[512] = "";
   double tm[4] = {0, 0, 0, 0};
   int r;
+  auto* capture = s->layer.get();
+  if (capture && (capture->data.rows || capture->at > s->chunks * s->block + s->block / 2)) capture = nullptr;
+  if (capture) capture->window_start = (s->chunks + 1) * s->block - s->window;
+  const float* hubert = nullptr;
   if (auto& feature = s->feature) {
     std::memmove(feature->window.data(), feature->window.data() + B, sizeof(float) * (W - B));
     std::memcpy(feature->window.data() + (W - B), feature->chunk.data(), sizeof(float) * B);
+    hubert = feature->window.data();
+  }
+  if (hubert || capture) {
 #ifdef RVCN_WITH_DIRECTML
     if (s->info.backend == RVCN_BACKEND_DIRECTML)
-      r = rvcn_directml_process_features(s->be.self, s->win.data(), feature->window.data(),
-                                         s->model_out.data(), tm, err, sizeof err);
+      r = rvcn_directml_process_features(s->be.self, s->win.data(), hubert,
+                                         s->model_out.data(), tm, err, sizeof err, capture);
     else
 #endif
-      r = cpu_process_features(s->be.self, s->win.data(), feature->window.data(),
-                                s->model_out.data(), tm, err, sizeof err);
+      r = cpu_process_features(s->be.self, s->win.data(), hubert,
+                                s->model_out.data(), tm, err, sizeof err, capture);
   } else {
     r = s->be.process_window(s->be.self, s->win.data(), s->model_out.data(), tm, err, sizeof err);
   }
   if (r != RVCN_OK) {
+    if (capture) s->layer.reset();
     seterr(err[0] ? err : "backend failure");
     return r;
   }
+  if (capture && capture->data.rows) capture->data.chunk = s->chunks + 1;
   // SOLA: among the sola+1 start positions pick the one whose first `xfade` samples correlate best with the tail
   // kept from the previous chunk, then crossfade (sin^2) into it.
   const int chunk = s->chunk, xf = s->xfade, sola = s->sola;
@@ -929,6 +942,37 @@ int rvcn_stream_get_feature_snapshot(const rvcn_stream* s, rvcn_feature_snapshot
     return RVCN_ERR_UNSUPPORTED;
   }
   if (out->valid) out->chunk = s->chunks;
+  return RVCN_OK;
+}
+
+int rvcn_stream_arm_layer(rvcn_stream* s, int32_t layer, int64_t sample_16k) {
+  if (!s || layer < RVCN_LAYER_HUBERT_FIRST || layer > RVCN_LAYER_SYNTH_FLOW || sample_16k < 0) {
+    seterr("invalid layer capture request");
+    return RVCN_ERR_ARG;
+  }
+  if ((s->info.backend != RVCN_BACKEND_CPU &&
+       !(s->info.backend == RVCN_BACKEND_DIRECTML && layer == RVCN_LAYER_RMVPE_MEL)) ||
+      ((layer == RVCN_LAYER_RMVPE_MEL || layer == RVCN_LAYER_RMVPE_SALIENCE) && !s->info.has_f0)) {
+    seterr("this layer is unavailable on the selected backend or model");
+    return RVCN_ERR_UNSUPPORTED;
+  }
+  return guard(RVCN_ERR_RUNTIME, [&] {
+    auto request = std::make_unique<rvcn::debug::LayerCapture>();
+    request->at = sample_16k;
+    request->data.layer = layer;
+    request->data.struct_size = sizeof(rvcn_layer_snapshot);
+    s->layer = std::move(request);
+    return int(RVCN_OK);
+  });
+}
+
+int rvcn_stream_get_layer(const rvcn_stream* s, rvcn_layer_snapshot* out) {
+  if (!s || !out || out->struct_size != sizeof(rvcn_layer_snapshot)) {
+    seterr("invalid layer snapshot destination");
+    return RVCN_ERR_ARG;
+  }
+  out->rows = 0;
+  if (s->layer && s->layer->data.chunk) *out = s->layer->data;
   return RVCN_OK;
 }
 

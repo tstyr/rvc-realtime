@@ -9,8 +9,8 @@
 | 4 | INDEX Explorer | [PR #18](https://github.com/tstyr/rvc-realtime/pull/18)。登録済み INDEX の PCA、点／重心の実次元近傍検索、混合・保護の試算を実装。Windows で描画、検索距離、正規化重み、JSON 保存を確認 |
 | 5 | HuBERT 特徴量、モデル間比較、実験管理 | [PR #19](https://github.com/tstyr/rvc-realtime/pull/19)。CPU と INDEX 有効の DirectML で実推論の特徴量・ヒットを採取。同一 WAV の対応フレーム比較、試行モデルの選択とメタデータ履歴を追加。共有 PCA と評価管理は未対応 |
 | 6 | 手動フォルマント前処理 | [PR #20](https://github.com/tstyr/rvc-realtime/pull/20)。オフライン再変換で ±3 半音相当の手動入力、CPU／DirectML の RMVPE・HuBERT 入力分離、処理時間を実装。ライブ処理と実音声の品質評価は後続 |
-| 7 | 自動フォルマント最適化 | オフラインの固定候補探索、保留検証、A/B、明示採用とローカルプロファイルを実装。ライブ適応と別録音に対する検証は後続 |
-| 8 | レイヤー解析 | 未着手 |
+| 7 | 自動フォルマント最適化 | [PR #21](https://github.com/tstyr/rvc-realtime/pull/21)。固定候補探索、保留検証、A/B、明示採用とローカルプロファイルを実装。ライブ適応と別録音に対する検証は後続 |
+| 8 | レイヤー解析 | CPU の HuBERT 12 層・RMVPE のメルと salience・Synth の encoder と flow、DirectML のホストメルを 1 窓採取。GPU 内部層、Attention、generator の中間層は未実装 |
 | 9 | 全体回帰、配布物、実機・研究評価 | 未着手 |
 
 ## 既存修正の統合

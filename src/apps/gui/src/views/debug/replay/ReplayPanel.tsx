@@ -2,9 +2,11 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import type {
   ReplayF0Trace,
   ReplayFeatureFrame,
+  ReplayLayer,
   ReplayManifest,
   ReplayMessage,
   ReplayOptions,
+  DebugCapabilities,
 } from "../../../api/debug";
 import { client, useStore } from "../../../store";
 import type { PitchPairRequest } from "../acoustics/pitchPair";
@@ -19,6 +21,8 @@ interface Take {
   f0Requested: boolean;
   features: ReplayFeatureFrame[];
   featuresRequested: boolean;
+  layer: ReplayLayer | null;
+  layerRequested: boolean;
 }
 
 interface Job {
@@ -31,6 +35,7 @@ type Phase = "idle" | "reading" | "building" | "converting";
 const AlignedPitchPanel = lazy(() => import("../acoustics/AlignedPitchPanel"));
 const FeatureView = lazy(() => import("./FeatureView"));
 const AdaptivePanel = lazy(() => import("./AdaptivePanel"));
+const LayerView = lazy(() => import("./LayerView"));
 const HISTORY_KEY = "rvc-replay-experiments-v1";
 
 function storedHistory(): ReplayManifest[] {
@@ -127,11 +132,13 @@ export default function ReplayPanel({
   allowF0,
   allowFeatures,
   allowFormant,
+  layers,
 }: {
   onBack: () => void;
   allowF0: boolean;
   allowFeatures: boolean;
   allowFormant: boolean;
+  layers?: DebugCapabilities["replay_layers"];
 }) {
   const t = debugText(useStore((s) => s.lang));
   const connected = useStore((s) => s.connected);
@@ -143,6 +150,9 @@ export default function ReplayPanel({
   const [values, setValues] = useState({ pitch_shift: "", index_ratio: "", protect: "" });
   const [formantShift, setFormantShift] = useState("0");
   const [adaptive, setAdaptive] = useState<ReplayOptions | null>(null);
+  const [layerId, setLayerId] = useState("");
+  const [layerAt, setLayerAt] = useState("0");
+  const [layerTake, setLayerTake] = useState<Take | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState("");
   const [percent, setPercent] = useState(0);
@@ -155,6 +165,13 @@ export default function ReplayPanel({
   const [history, setHistory] = useState(storedHistory);
   const [showHistory, setShowHistory] = useState(false);
   const modelSettings = modelId ? models.find((model) => model.id === modelId)?.settings : settings?.model;
+  const selectedModel = models.find((model) => model.id === (modelId || settings?.model_id));
+  const selectedBackend = backend || settings?.global.backend;
+  const supportedLayers =
+    (selectedBackend === "cpu" || selectedBackend === "directml"
+      ? layers?.[selectedBackend]
+      : undefined
+    )?.filter((layer) => (layer !== 12 && layer !== 13) || selectedModel?.has_f0 !== false) ?? [];
   const job = useRef<Job | null>(null);
   const nextId = useRef(1);
   const clear = useCallback(() => {
@@ -202,6 +219,14 @@ export default function ReplayPanel({
       setAdaptive(options);
       return;
     }
+    if (layerId !== "" && supportedLayers.includes(Number(layerId))) {
+      const time = Number(layerAt);
+      if (!Number.isFinite(time) || time < 0 || time >= 30) {
+        setError("invalid_argument");
+        return;
+      }
+      options.capture_layer = { layer: Number(layerId), at_ms: Math.round(1000 * time) };
+    }
     const current: Job = {};
     job.current = current;
     setError("");
@@ -237,6 +262,7 @@ export default function ReplayPanel({
         let manifest: ReplayManifest | undefined;
         let trace: ReplayF0Trace | null = null;
         let features: ReplayFeatureFrame[] = [];
+        let layer: ReplayLayer | null = null;
         socket.onopen = () => {
           if (job.current !== current) return;
           socket.send(JSON.stringify({ sample_rate: data.rate, options }));
@@ -257,6 +283,8 @@ export default function ReplayPanel({
               f0Requested: options.capture_f0 === true,
               features,
               featuresRequested: options.capture_features === true,
+              layer,
+              layerRequested: options.capture_layer !== undefined,
             };
             stop();
             setTakes((previous) => [...previous.slice(-1), take]);
@@ -269,6 +297,7 @@ export default function ReplayPanel({
               manifest = message.manifest;
               trace = message.f0_trace ?? null;
               features = message.features ?? [];
+              layer = message.layer ?? null;
             } else if (message.type === "progress" && message.progress.engine_ready) {
               setPhase("converting");
               setPercent(
@@ -320,6 +349,23 @@ export default function ReplayPanel({
     return (
       <Suspense fallback={<p role="status">{t.loading}</p>}>
         <AlignedPitchPanel onBack={() => setComparison(null)} initialFiles={comparison} />
+      </Suspense>
+    );
+  }
+  if (layerTake?.layer) {
+    const reference = takes.find(
+      (take) =>
+        take.id !== layerTake.id &&
+        take.manifest.input_pcm_sha256 === layerTake.manifest.input_pcm_sha256 &&
+        take.layer?.layer === layerTake.layer?.layer,
+    );
+    return (
+      <Suspense fallback={<p role="status">{t.loading}</p>}>
+        <LayerView
+          layer={layerTake.layer}
+          reference={reference?.layer ?? null}
+          onBack={() => setLayerTake(null)}
+        />
       </Suspense>
     );
   }
@@ -466,6 +512,45 @@ export default function ReplayPanel({
           {t.replayCaptureF0}
         </label>
       ) : null}
+      {layers ? (
+        <div className="stack">
+          <div className="row">
+            <label>
+              {t.layerTitle}{" "}
+              <select
+                value={supportedLayers.includes(Number(layerId)) ? layerId : ""}
+                onChange={(event) => setLayerId(event.target.value)}
+                disabled={active || !supportedLayers.length}
+                data-testid="replay-layer"
+              >
+                <option value="">{t.layerOff}</option>
+                {supportedLayers.map((layer) => (
+                  <option key={layer} value={layer}>
+                    {layer < 12
+                      ? `HuBERT ${layer + 1}`
+                      : ["RMVPE log-mel", "RMVPE salience", "Synth encoder", "Synth flow"][layer - 12]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {layerId !== "" && supportedLayers.includes(Number(layerId)) ? (
+              <label>
+                {t.layerAt}{" "}
+                <input
+                  type="number"
+                  min={0}
+                  max={29.999}
+                  step={0.1}
+                  value={layerAt}
+                  disabled={active}
+                  onChange={(event) => setLayerAt(event.target.value)}
+                />
+              </label>
+            ) : null}
+          </div>
+          <p className="muted">{t.layerSupport}</p>
+        </div>
+      ) : null}
       {allowFeatures ? (
         <label>
           <input
@@ -500,7 +585,17 @@ export default function ReplayPanel({
           <ReplayAudio file={file} takes={takes} />
           <p className="muted">{t.replayPlayback}</p>
           {takes.map((take) => {
-            const { id, wav, manifest, trace, f0Requested, features, featuresRequested } = take;
+            const {
+              id,
+              wav,
+              manifest,
+              trace,
+              f0Requested,
+              features,
+              featuresRequested,
+              layer,
+              layerRequested,
+            } = take;
             return (
               <section key={id} className="stack" data-testid="replay-take">
                 <h3>
@@ -544,6 +639,15 @@ export default function ReplayPanel({
                 </p>
                 <div className="row">
                   <button onClick={() => saveBlob(wav, `rvc-replay-${id}.wav`)}>{t.replaySaveWav}</button>
+                  {layer && (
+                    <button
+                      data-testid="replay-view-layer"
+                      disabled={active}
+                      onClick={() => setLayerTake(take)}
+                    >
+                      {t.layerTitle}
+                    </button>
+                  )}
                   <button
                     onClick={() =>
                       saveBlob(
@@ -598,6 +702,7 @@ export default function ReplayPanel({
                     </button>
                   ) : null}
                 </div>
+                {layerRequested && !layer ? <p className="muted">{t.layerMissing}</p> : null}
                 {f0Requested && !trace ? <p className="muted">{t.replayF0Unavailable}</p> : null}
                 {featuresRequested && !features.length ? (
                   <p className="muted">{t.featureUnavailable}</p>

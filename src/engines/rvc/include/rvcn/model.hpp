@@ -16,6 +16,7 @@
 #include "conv.hpp"
 #include "core.hpp"
 #include "pth.hpp"
+#include "layer_capture.hpp"
 
 namespace rvcn {
 
@@ -141,13 +142,16 @@ class Synth {
   // audio  : [(T-skip_head)*upp]
   // dbg_stats / dbg_z : optional dumps of [Tf][2*inter] (m_p, logs_p) and [Tf][inter] (z after flow)
   void infer(const float* phone, const int32_t* pitch, const float* pitchf, const float* rnd,
-             const float* nsf_noise, float* audio, float* dbg_stats = nullptr, float* dbg_z = nullptr) {
+             const float* nsf_noise, float* audio, float* dbg_stats = nullptr, float* dbg_z = nullptr,
+             debug::LayerCapture* capture = nullptr) {
     ScopedDenormalsOff dz;
     double t0 = now_ms(), t1;
     encoder(phone, pitch, rnd);
+    if (capture) capture->capture(RVCN_LAYER_SYNTH_ENCODER, STATS_.p, Tf, 2 * inter, 160, flow_head * 160);
     if (dbg_stats) std::memcpy(dbg_stats, STATS_.p, sizeof(float) * size_t(Tf) * 2 * inter);
     t1 = now_ms(); prof[P_ENC] += t1 - t0; t0 = t1;
     flow();
+    if (capture) capture->capture(RVCN_LAYER_SYNTH_FLOW, Z_.p, Tf, inter, 160, flow_head * 160);
     if (dbg_z) std::memcpy(dbg_z, Z_.p, sizeof(float) * size_t(Tf) * inter);
     t1 = now_ms(); prof[P_FLOW] += t1 - t0;
     decoder(pitchf, nsf_noise, audio);

@@ -241,9 +241,9 @@ class Pipeline {
   // rnd / noise: optional externally supplied standard-normal noise (verification);
   // sizes rnd_floats() and noise_floats().
   void process_window(const float* window, float* out, const float* rnd = nullptr, const float* noise = nullptr,
-                      const float* hubert_window = nullptr) {
+                      const float* hubert_window = nullptr, debug::LayerCapture* capture = nullptr) {
     double t0 = now_ms();
-    hubert_->infer(hubert_window ? hubert_window : window);
+    hubert_->infer(hubert_window ? hubert_window : window, capture);
     const float* h = hubert_->output();
     for (int t = 0; t < T; ++t) {
       int s = t / 2;
@@ -254,6 +254,11 @@ class Pipeline {
     ms_hubert = t1 - t0;
     if (has_f0) {
       rmvpe_->infer(window + (opt.window_samples - f0_samples), f0_);
+      if (capture) {
+        const int offset = opt.window_samples - f0_samples;
+        capture->capture(RVCN_LAYER_RMVPE_MEL, rmvpe_->mel(), f0_frames, Rmvpe::kMel, 160, offset);
+        capture->capture(RVCN_LAYER_RMVPE_SALIENCE, rmvpe_->salience(0), f0_frames, Rmvpe::kBins, 160, offset);
+      }
       post_f0();
       if (opt.f0_mode == F0Mode::Rolling) {
         const int shift = opt.block_samples / 160;
@@ -285,7 +290,7 @@ class Pipeline {
       fill_normal(noise_, noise_floats());
       noise = noise_;
     }
-    synth_->infer(phone_, last_pitch_, last_pitchf_, rnd, noise, out);
+    synth_->infer(phone_, last_pitch_, last_pitchf_, rnd, noise, out, nullptr, nullptr, capture);
     ms_synth = now_ms() - t2;
   }
 

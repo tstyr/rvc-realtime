@@ -71,6 +71,7 @@ pub(super) async fn capabilities(
         "index_explorer": true,
         "replay_features": true,
         "replay_formant": true,
+        "replay_layers": { "cpu": (0..=15).collect::<Vec<_>>(), "directml": [12] },
     })))
 }
 
