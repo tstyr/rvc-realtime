@@ -9,9 +9,11 @@
 //! - `VCCLIENT_SERVER_PIPE=1`: 標準入力がサーバとつながったパイプ。サーバが終わると閉じるので、それを見てウィンドウも終わる。
 //!
 //! ウィンドウを閉じるとこのプロセスが終わり、サーバはそれを見て終わる。
+//! Windows で起動できないときは、理由をメッセージの窓で知らせる (launcher.rs)。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::{io::Read, sync::OnceLock};
+mod launcher;
 mod workspace;
 
 #[derive(Clone, serde::Serialize)]
@@ -79,6 +81,7 @@ fn open_external(url: String) -> Result<(), String> {
 
 /// 単体で起動されたとき: 隣の `vcclient-server` をウィンドウつきで立ち上げる (引数はそのまま渡す)。
 /// 立ち上がったら Ok (呼び出し側はそのまま終わる)。できなければ、利用者に見せる理由を返す。
+#[cfg(not(windows))]
 fn start_server() -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let server = me
@@ -100,11 +103,6 @@ fn start_server() -> Result<(), String> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: コンソールの窓を作らない
-    }
     let mut child = command
         .spawn()
         .map_err(|e| format!("{} could not be started: {e}", server.display()))?;
@@ -134,7 +132,31 @@ fn main() {
         url: url.trim_end_matches('/').to_string(),
         token: env("VCCLIENT_SERVER_TOKEN"),
     });
-    // 単体で起動された: サーバを立ち上げて終わる。できなかったときだけ、下で理由を出す
+    // Windows: 動かせない PC なら、ここで理由を出して終わる (WebView2 がないと Tauri の窓も作れない)
+    #[cfg(windows)]
+    if let Err(failure) = launcher::check_environment() {
+        launcher::report(&failure);
+        std::process::exit(1);
+    }
+    // 単体で起動された: サーバを立ち上げて終わる
+    #[cfg(windows)]
+    if endpoint.is_none() {
+        if let Err(failure) = launcher::start_server() {
+            launcher::report(&failure);
+            std::process::exit(1);
+        }
+        return;
+    }
+    // サーバから開かれた: 起動した側に、ウィンドウを開くところまで来たことを知らせる
+    #[cfg(windows)]
+    if let Some(path) = std::env::var_os(launcher::READY_FILE_ENV) {
+        // 起動した側がもう終わっていても害はない (既にあるファイルは上書きしない)
+        let _ = std::fs::File::create_new(path);
+    }
+    // macOS / Linux: できなかったときだけ、下で理由を出す
+    #[cfg(windows)]
+    let problem: Option<String> = None;
+    #[cfg(not(windows))]
     let problem = match &endpoint {
         Some(_) => None,
         None => match start_server() {
@@ -158,7 +180,7 @@ fn main() {
         });
     }
 
-    tauri::Builder::default()
+    let run = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(endpoint.clone().unwrap_or(Endpoint {
             url: String::new(),
@@ -198,6 +220,12 @@ fn main() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("the window could not be created");
+        .run(tauri::generate_context!());
+    #[cfg(windows)]
+    if let Err(error) = run {
+        launcher::report(&launcher::Failure::Window(error.to_string()));
+        std::process::exit(1);
+    }
+    #[cfg(not(windows))]
+    run.expect("the window could not be created");
 }
