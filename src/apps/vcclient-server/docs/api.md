@@ -22,7 +22,7 @@ SOLA、index 検索) はコア API の中で行われ、設定項目の名前と
   | 409 | `conflict` | モデル未選択での開始、モデル未選択でのモデルごとの設定の変更、2 つ目の音声クライアント |
   | 413 | `too_large` | アップロードが上限超過 (.pth: `--max-upload-mb`、index: `--max-index-mb`、アイコン: `--max-icon-kb`)。それ以外の本文 (JSON) は 1 MiB までで、超過時は axum の既定の 413 (本文は JSON でない) |
   | 422 | `unsupported` | このビルド / 環境で使えないバックエンド |
-  | 500 | `engine` / `io` / `internal` | エンジンやファイル操作の失敗 |
+  | 500 | `engine` / `gpu` / `io` / `internal` | エンジン、GPU、ファイル操作の失敗 |
 
 - **時間の単位**: 設定など利用者が指定する時間はすべて秒 (`*_sec`、0.01 刻み。0.01 の倍数でない値は 400)。
   計測値 (`*_ms`: 処理時間、構築時間、遅延、滞留量) はミリ秒のまま。
@@ -55,13 +55,23 @@ SOLA、index 検索) はコア API の中で行われ、設定項目の名前と
 ## REST
 
 ### `GET /api/v1/info`
-`{"name", "version", "api": "v1", "os": "linux"|"windows"|"macos", "arch": "x86_64"|"aarch64", "default_backend": "cpu"|"metal",
-"recommended_backend": "...", "priority": {"process": "normal"|"high", "process_mode": "auto"|"normal"|"high", "conversion_thread": "..."}, "backends": [{"name": "cpu"|"tensorrt"|"directml"|"metal", "available": bool, "packaged": bool (この配布物に入っているか。false は画面の選択肢に出さない), "reason": "使えない理由"}],
+`{"name", "version", "api": "v1", "os": "linux"|"windows"|"macos", "arch": "x86_64"|"aarch64", "default_backend": "cpu"|"metal"|"directml",
+"recommended_backend": "...", "gpus": Gpus | null, "priority": {"process": "normal"|"high", "process_mode": "auto"|"normal"|"high", "conversion_thread": "..."}, "backends": [{"name": "cpu"|"tensorrt"|"directml"|"metal", "available": bool, "packaged": bool (この配布物に入っているか。false は画面の選択肢に出さない), "reason": "使えない理由"}],
 "device_rate": 48000, "shared_models": {"hubert": bool, "rmvpe": bool}, "max_upload_bytes": N, "max_index_bytes": N, "max_icon_bytes": N,
 "path_import": bool, "capabilities": {"index": bool, "protect": bool, "icon": true, "exclusive_mode": bool}, "defaults": {"model": ModelSettings, "global": GlobalSettings}}`
 
-`default_backend` は設定の初期値 (macOS は `metal`、ほかは `cpu`)。macOS では `cpu` の `packaged` が false で、画面の選択肢には出ない (API からは指定できる)。`recommended_backend` は、その計算機で使えるものの中から
-サーバが勧める値 (Windows: `directml`、macOS: `metal`、Linux: `tensorrt`、使えなければ `cpu`)。UI は初回にこれを設定するとよい。
+`default_backend` は設定の初期値 (macOS は `metal`、ほかは `cpu`。Windows は GPU の一覧がそろうと、初回に選ぶもの。下記)。macOS では `cpu` の `packaged` が false で、画面の選択肢には出ない (API からは指定できる)。`recommended_backend` は、その計算機で使えるものの中から
+サーバが勧める値 (Windows: 下記の「初回」の条件を満たせば `directml`、macOS: `metal`、Linux: `tensorrt`、使えなければ `cpu`)。
+
+`gpus` は DirectML を含むビルドだけにある (ほかは null):
+`{"ready": bool, "error": "一覧を作れなかった理由" | null, "adapters": [{"device": 0, "also_listed_as": [1], "name", "vendor": "nvidia"|"amd"|"intel"|"other",
+"dedicated_mib": 8067, "usable": bool, "reason": "使えない理由" | null, "automatic": bool}]}`。
+サーバは起動時に別スレッドで GPU を調べ、終わるまでは `ready` が false で `adapters` は空。終わると `status.gpus_ready` が true になる。
+`device` は設定 `gpu_device` に入れる番号、`automatic` は `gpu_device` が null のときに使われる GPU、`also_listed_as` は同じ GPU が
+リモートデスクトップなどのためにもう一度並んでいる番号。使える GPU が無いと分かると、`backends` の `directml` も `available: false` になり、理由が付く。
+**初回** (`settings.json` がまだ無い) に限り、`automatic` の GPU が使えて `dedicated_mib` が 1900 以上なら、サーバが `backend` を `directml` にする。
+保存済みの設定は変えない。
+
 `priority.conversion_thread` は、`--thread-priority` について実際に行ったことの説明文 (例: `"audio (MMCSS Pro Audio)"`、
 `"audio (QoS USER_INTERACTIVE)"`、`"normal"`)。`priority.process_mode` は `--process-priority` の指定、`priority.process` は
 プロセスの**いまの実際の**優先度クラス (`status.process_priority` と同じ値。下の Status を参照)。
@@ -162,12 +172,12 @@ SOLA、index 検索) はコア API の中で行われ、設定項目の名前と
 
 | 項目 | 既定 | 範囲 | 反映 |
 |---|---|---|---|
-| `backend` | "cpu" | `info.backends` で `available` のもの | rebuild |
+| `backend` | "cpu" (Windows の初回は GPU に応じて "directml"。`info.gpus` を参照) | `info.backends` で `available` のもの | rebuild |
 | `precision` | "default" | "default" / "fp32" / "fp16" | rebuild |
 | `f0_mode` | "rolling" | "rolling" / "full" | rebuild |
 | `threads` | 4 | 1〜64 (CPU バックエンド) | rebuild |
 | `cpu_affinity` | [] | スレッドを固定する論理 CPU の並び (空: 固定しない) | rebuild |
-| `gpu_device` | null | GPU の番号。DirectML の null は Windows の高パフォーマンス順、指定した番号は DXGI の通常列挙順 | rebuild |
+| `gpu_device` | null | GPU の番号。DirectML の null は Windows の高パフォーマンス順、指定した番号は DXGI の通常列挙順 (`info.gpus` の `device`)。無い番号や使えない GPU なら CPU で続ける | rebuild |
 | `crossfade_sec` | 0.05 | 0.01〜0.50 (`chunk_sec` より長ければ `chunk_sec` に丸める) | rebuild |
 | `sola_sec` | 0.01 | 0〜0.10 | rebuild |
 | `input_gain_db`, `output_gain_db` | 0 | −60〜24 | immediate |
@@ -409,6 +419,8 @@ TensorRT ならキャッシュの有無) での前回の実績 (`<data-dir>/buil
   "noise_gate_open": bool | null,
   "ws": {"session", "in_sample_rate", "out_sample_rate", "queued_ms", "dropped_ms", "blocks_sent"} | null,
   "last_error": "<最後のエラー>" | null,
+  "backend_fallback": {"from": "directml", "to": "cpu", "reason": "<GPU の最後の失敗>"} | null,
+  "gpus_ready": bool,
   "process_priority": "normal" | "high", "process_priority_warning": "<変えられなかった理由>" | null,
   "sleep_inhibited": bool, "sleep_inhibit_warning": "<抑止を取れなかった理由>" | null,
   "shared_models": {"hubert": SharedFile, "rmvpe": SharedFile},
@@ -423,6 +435,11 @@ TensorRT ならキャッシュの有無) での前回の実績 (`<data-dir>/buil
 "buffer_frames": <バッファ長 (1 周期分)>, "min_period_ms": <デバイスの最小周期>, "default_period_ms": <デバイスの既定の周期
 (共有モードの混合エンジンの周期)>, "stream_latency_ms": <デバイスが申告する遅延>}`。排他モードの側の `perf.device_in_delay_ms` /
 `perf.device_out_delay_ms` は、実測ではなく「1 周期 + デバイスが申告する遅延」。
+
+`backend_fallback` は、GPU が使えず、いまの変換を CPU で続けているときだけ入る。GPU の構築か変換が失敗すると、GPU で 1 回作り直し、
+それも失敗するか、作り直してから 60 秒以内にまた失敗すると CPU に替える。設定 (`backend`) は変えない。`POST /start` をもう一度呼ぶか
+(動作中でもよい)、エンジンを作り直す設定を変えると、GPU から試して null に戻る。停止しても null に戻る。モデルや引数の誤りでは替えずに `error` になる。
+`gpus_ready` は `GET /info` の `gpus` がそろったか。true になったら `/info` と `/settings` を読み直す (初回は `backend` が変わることがある)。
 
 遅延の見積もりに使える値 (`perf`): `input_queue_ms` = マイクから届いて変換の順番を待っている入力 (1 ブロック取り出した後の残り)、
 `output_queue_ms` = スピーカーへ渡してまだデバイスが取り出していない出力、`device_in_delay_ms` / `device_out_delay_ms` = 音声デバイスが

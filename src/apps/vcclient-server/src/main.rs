@@ -455,6 +455,9 @@ fn main() {
         eprintln!("起動できません: {e}");
         std::process::exit(1)
     });
+    let server_core = Arc::new(server_core);
+    // GPU を調べ始める (待たない)。設定がまだ無ければ、結果でバックエンドが決まる
+    server_core.detect_gpus();
     let result: Result<(), String> = runtime.block_on(async move {
         server_core::log_info!(
             "start",
@@ -528,7 +531,7 @@ fn main() {
             })
         });
         let with_window = watcher.is_some();
-        let served = serve(listener, Arc::new(server_core), cfg, async move {
+        let served = serve(listener, server_core, cfg, async move {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => {}
                 // (ウィンドウなしのときは、送る側が残らないのですぐに Err で返る。そのときは待ち続ける)

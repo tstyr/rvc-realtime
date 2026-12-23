@@ -3,7 +3,7 @@ use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerCoreError {
-    /// 機械可読な種類: invalid_argument / not_found / conflict / unsupported / too_large / forbidden / engine / io / internal
+    /// 機械可読な種類: invalid_argument / not_found / conflict / unsupported / too_large / forbidden / engine / gpu / io / internal
     pub code: &'static str,
     pub message: String,
 }
@@ -38,6 +38,7 @@ impl From<rvcn::Error> for ServerCoreError {
         let code = match &e {
             rvcn::Error::Argument(_) => "invalid_argument",
             rvcn::Error::Unsupported(_) => "unsupported",
+            rvcn::Error::Gpu(_) => "gpu",
             _ => "engine",
         };
         ServerCoreError::new(code, e.message())

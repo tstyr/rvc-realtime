@@ -14,6 +14,7 @@ use crate::{
     },
     device::{self, AudioShared, Capture, Render},
     error::{ServerCoreError, ServerCoreResult},
+    gpus::{GpuList, Next, Recovery, first_run_backend},
     logging::Burst,
     models::{ModelMeta, ModelStore, write_atomic},
     noise_gate::NoiseGate,
@@ -276,6 +277,21 @@ pub struct Status {
     pub build: Option<BuildStatus>,
     /// データの初期化 (`POST /reset`) のたびに増える。変わったら、クライアントはモデルの一覧や設定を読み直す。
     pub data_epoch: u64,
+    /// GPU が使えず、いまの変換を CPU で続けているときだけ入る。設定 (`backend`) は変えていない。
+    pub backend_fallback: Option<BackendFallback>,
+    /// GPU の一覧 (`GET /info` の `gpus`) がそろったか。true になったら、クライアントは `/info` と設定を読み直す。
+    pub gpus_ready: bool,
+}
+
+/// GPU から CPU に替えたことと、その理由。
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct BackendFallback {
+    /// 設定で選んでいるバックエンド。
+    pub from: String,
+    /// いま使っているバックエンド ("cpu")。
+    pub to: String,
+    /// 最後の失敗の内容 (英語)。
+    pub reason: String,
 }
 
 /// エンジンの構築の見込み。コア API は進み具合を出さないので、同じ条件での前回の実績 (無ければバックエンドごとの初期値) を出す。
@@ -360,6 +376,10 @@ struct Desired {
     model_order: Vec<String>,
     /// 増やすと、変換スレッドがエンジンを放す (データの初期化の前に、キャッシュや共用モデルのファイルを手放させる)。
     engine_epoch: u64,
+    /// 開始のたびに増える (GPU をあきらめて CPU で動かしているとき、開始し直すと GPU から試す)。
+    start_epoch: u64,
+    /// まだ設定が保存されておらず、GPU の一覧を待ってバックエンドを決める。
+    first_run: bool,
     generation: u64,
 }
 
@@ -440,6 +460,9 @@ struct Shared {
     order_rev: std::sync::atomic::AtomicU64,
     /// 最後に保存した設定 (ログに「何が何から何へ」を書くため)。
     last_saved: Mutex<serde_json::Value>,
+    /// GPU の一覧 (None: このビルドには無い、または調べていない)。
+    gpus: Mutex<Option<GpuList>>,
+    gpus_cv: Condvar,
 }
 
 /// GPU 用ライブラリの取得の途中経過。
@@ -457,6 +480,24 @@ impl Shared {
         o.test_gpu_packages
             .clone()
             .unwrap_or_else(|| crate::gpu_runtime::packages(o.gpu_runtime_base_url.as_deref()))
+    }
+
+    /// GPU を調べている途中か。
+    fn gpus_pending(&self) -> bool {
+        self.gpus.lock().unwrap().as_ref().is_some_and(|g| !g.ready)
+    }
+
+    /// GPU の一覧がそろうまで、上限つきで待つ。
+    fn wait_for_gpus(&self, limit: Duration) {
+        let until = Instant::now() + limit;
+        let mut gpus = self.gpus.lock().unwrap();
+        while gpus.as_ref().is_some_and(|g| !g.ready)
+            && Instant::now() < until
+            && !self.shutdown.load(Ordering::Acquire)
+        {
+            let step = Duration::from_millis(100);
+            gpus = self.gpus_cv.wait_timeout(gpus, step).unwrap().0;
+        }
     }
 
     /// GPU 用ライブラリの状態 (対象外の OS では None)。
@@ -851,6 +892,30 @@ fn level_db(samples: &[f32]) -> f32 {
     }
 }
 
+fn log_gpus(list: &GpuList, took: Duration) {
+    for g in &list.adapters {
+        log_info!(
+            "gpu",
+            "device={} name={:?} vendor={} dedicated_mib={} usable={} automatic={} also_listed_as={:?} reason={:?}",
+            g.device,
+            g.name,
+            g.vendor,
+            g.dedicated_mib,
+            g.usable,
+            g.automatic,
+            g.also_listed_as,
+            g.reason.as_deref().unwrap_or("")
+        );
+    }
+    log_info!(
+        "gpu",
+        "listed count={} probe_ms={} error={:?}",
+        list.adapters.len(),
+        took.as_millis(),
+        list.error.as_deref().unwrap_or("")
+    );
+}
+
 impl ServerCore {
     pub fn new(opts: ServerCoreOptions) -> ServerCoreResult<ServerCore> {
         std::fs::create_dir_all(&opts.data_dir)
@@ -883,7 +948,9 @@ impl ServerCore {
         }
         let store = ModelStore::open(&opts.data_dir)?;
         // 前回の状態を復元する: 最後に選択したモデル (とその設定)、全体設定、経路。変換は自動では始めない。
-        let persisted: Persisted = std::fs::read_to_string(opts.data_dir.join("settings.json"))
+        let settings_file = opts.data_dir.join("settings.json");
+        let first_run = !settings_file.exists();
+        let persisted: Persisted = std::fs::read_to_string(settings_file)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
@@ -944,6 +1011,8 @@ impl ServerCore {
             input_exclusive: None,
             output_exclusive: None,
             data_epoch: 0,
+            backend_fallback: None,
+            gpus_ready: false,
             build: None,
             models_rev: 0,
             samples: Vec::new(),
@@ -971,6 +1040,8 @@ impl ServerCore {
                 route,
                 model_order,
                 engine_epoch: 0,
+                start_epoch: 0,
+                first_run,
                 generation: 1,
             }),
             wake: Condvar::new(),
@@ -997,6 +1068,8 @@ impl ServerCore {
             gpu_runtime: Mutex::new(None),
             gpu_runtime_cancel: AtomicBool::new(false),
             last_saved: Mutex::new(saved_at_start),
+            gpus: Mutex::new(None),
+            gpus_cv: Condvar::new(),
         });
         // 共用モデル: 状態が変わるたびに status に写す (不足していれば、ここから取得が始まる)
         let for_status = Arc::downgrade(&shared);
@@ -1088,6 +1161,102 @@ impl ServerCore {
     /// まだ書いていない設定の変更を今すぐ書く (通常は変更の約 0.3 秒後にまとめて書かれる)。
     pub fn flush(&self) {
         self.shared.write_pending();
+    }
+
+    /// GPU を調べ始める (別スレッド。待たない)。まだ設定が保存されていなければ、結果でバックエンドを決める。
+    /// GPU の一覧を作れるビルド (DirectML) でだけ働く。サーバの起動時に 1 回だけ呼ぶ。
+    pub fn detect_gpus(self: &Arc<Self>) {
+        if rvcn::backend_status(rvcn::Backend::DirectMl).available {
+            self.detect_gpus_with(|| rvcn::probe_gpus(rvcn::Backend::DirectMl));
+        }
+    }
+
+    /// テスト用: 調べ方を差し替える。
+    #[doc(hidden)]
+    pub fn detect_gpus_with(
+        self: &Arc<Self>,
+        probe: impl FnOnce() -> rvcn::Result<Vec<rvcn::GpuInfo>> + Send + 'static,
+    ) {
+        *self.shared.gpus.lock().unwrap() = Some(GpuList::default());
+        let core = Arc::downgrade(self);
+        let run = move || {
+            let t0 = Instant::now();
+            let list = GpuList::from_probe(probe());
+            log_gpus(&list, t0.elapsed());
+            if let Some(core) = core.upgrade() {
+                core.gpus_found(list);
+            }
+        };
+        if let Err(e) = std::thread::Builder::new()
+            .name("gpu-probe".into())
+            .spawn(run)
+        {
+            self.gpus_found(GpuList {
+                ready: true,
+                error: Some(format!("cannot start the thread: {e}")),
+                adapters: Vec::new(),
+            });
+        }
+    }
+
+    fn gpus_found(&self, list: GpuList) {
+        // 一覧と初回の選択を同時に見せる (データの初期化と重なっても、選び忘れが起きないように)
+        let _ = self.change(|d| {
+            *self.shared.gpus.lock().unwrap() = Some(list);
+            // 調べている間に利用者がバックエンドを選んでいたら、触らない
+            if std::mem::take(&mut d.first_run) {
+                d.global.backend = self.default_settings().backend;
+                log_info!(
+                    "gpu",
+                    "no saved settings: using backend={}",
+                    d.global.backend
+                );
+            }
+            Ok(())
+        });
+        self.shared.gpus_cv.notify_all();
+        self.shared.status.lock().unwrap().revision += 1;
+    }
+
+    /// GPU の一覧 (None: このビルドには無い)。
+    pub fn gpus(&self) -> Option<GpuList> {
+        self.shared.gpus.lock().unwrap().clone()
+    }
+
+    /// バックエンドの一覧。使える GPU が無いと分かっていれば、DirectML は理由つきで使えないものとして返す。
+    pub fn backends(&self) -> Vec<rvcn::BackendStatus> {
+        let mut list = rvcn::backends();
+        if let Some(reason) = self.gpus().and_then(|g| g.none_usable()) {
+            for b in &mut list {
+                if b.backend == rvcn::Backend::DirectMl && b.available {
+                    b.available = false;
+                    b.reason = reason.clone();
+                }
+            }
+        }
+        list
+    }
+
+    /// 設定の初期値。GPU の一覧があれば、バックエンドはその計算機で初回に選ぶものになる。
+    pub fn default_settings(&self) -> GlobalSettings {
+        let mut global = GlobalSettings::default();
+        if let Some(gpus) = self.gpus() {
+            global.backend = first_run_backend(&gpus.adapters, &global.backend);
+        }
+        global
+    }
+
+    /// この計算機で勧めるバックエンド。GPU の一覧があれば、初回に選ぶものと同じ。
+    pub fn recommended_backend(&self) -> String {
+        if self.gpus().is_some() {
+            return self.default_settings().backend;
+        }
+        let available: Vec<String> = rvcn::backends()
+            .into_iter()
+            .filter(|b| b.available)
+            .map(|b| b.backend.name().to_string())
+            .collect();
+        os::recommended_backend(&available).into()
     }
 
     /// モデルを選ぶ。そのモデルに保存されている設定を読み込む。動作中ならエンジンを作り直す。
@@ -1592,6 +1761,9 @@ impl ServerCore {
             }));
             d.model_settings = next_model;
             d.global = next_global;
+            // 利用者が選んだものを、あとから届いた GPU の一覧で変えない
+            d.first_run &=
+                !global_patch.contains_key("backend") && !global_patch.contains_key("gpu_device");
             Ok(())
         })?;
         Ok((self.settings(), changed))
@@ -1711,7 +1883,8 @@ impl ServerCore {
             d.running = false;
             d.engine_epoch += 1;
             if settings {
-                d.global = GlobalSettings::default();
+                d.global = self.default_settings();
+                d.first_run = self.shared.gpus_pending();
                 d.route = Route::default();
                 d.model_order.clear();
             }
@@ -1867,6 +2040,7 @@ impl ServerCore {
                 return Err(ServerCoreError::new("conflict", "no model is selected"));
             }
             d.running = true;
+            d.start_epoch += 1;
             Ok(())
         })?;
         Ok(())
@@ -1885,6 +2059,7 @@ impl ServerCore {
         s.ws = self.shared.port.status();
         s.samples = self.shared.sample_progress();
         s.gpu_runtime = self.shared.gpu_runtime_status();
+        s.gpus_ready = self.gpus().is_some_and(|g| g.ready);
         s.models_rev = self.shared.store.rev() + self.shared.order_rev.load(Ordering::Relaxed);
         s
     }
@@ -2355,7 +2530,18 @@ struct Worker {
     applied_pitch: f32,
     applied_speaker: u32,
     applied_index: (f32, f32),
+    /// GPU が失敗したときの続け方と、それが当てはまる (開始の回, 設定どおりのエンジンの条件)、最後の失敗の内容。
+    recovery: Recovery,
+    recovery_for: Option<(u64, EngineKey)>,
+    gpu_error: String,
+    /// 変換中に GPU を失った: 設定は変わっていないが、エンジンを作り直す。
+    rebuild: bool,
+    /// 初回の GPU の一覧を待ち終えた (2 度は待たない)。
+    waited_for_gpus: bool,
 }
+
+/// 初回に、GPU の一覧を待つ上限。過ぎたら CPU で始め、GPU が使えると分かったところで切り替える。
+const FIRST_RUN_WAIT: Duration = Duration::from_secs(5);
 
 impl Worker {
     fn new(shared: Arc<Shared>) -> Worker {
@@ -2404,6 +2590,11 @@ impl Worker {
             applied_pitch: 0.0,
             applied_speaker: 0,
             applied_index: (0.0, 0.5),
+            recovery: Recovery::default(),
+            recovery_for: None,
+            gpu_error: String::new(),
+            rebuild: false,
+            waited_for_gpus: false,
         }
     }
 
@@ -2874,10 +3065,59 @@ impl Worker {
         self.set_status(|s| {
             s.state = State::Error;
             s.engine = None;
+            s.backend_fallback = None;
             s.input_device = None;
             s.output_device = None;
             s.last_error = Some(message);
         });
+    }
+
+    /// `backend` のエンジンの失敗が GPU のものなら、エンジンを放し、続け方を決めて true を返す (呼び出し側は作り直しへ進む)。
+    /// CPU でも起きる失敗 (モデル、index、話者、共用モデル、引数) では false。`converting`: 構築ではなく変換の失敗。
+    fn gpu_failed(&mut self, backend: &str, e: &ServerCoreError, converting: bool) -> bool {
+        let retry = e.code == "gpu" || (converting && e.code == "engine");
+        if backend == "cpu" || !(retry || e.code == "unsupported") {
+            return false;
+        }
+        self.engine = None;
+        self.gpu_error = e.message.clone();
+        match self.recovery.failed(Instant::now(), retry) {
+            Next::RetryGpu => log_warn!(
+                "engine",
+                "the GPU failed; building the engine again backend={backend} converting={converting} reason={:?}",
+                e.message
+            ),
+            Next::UseCpu => log_warn!(
+                "engine",
+                "the GPU failed; continuing on the CPU until the next start from={backend} to=cpu converting={converting} reason={:?}",
+                e.message
+            ),
+        }
+        true
+    }
+
+    /// 実際に作るエンジンの条件。GPU をあきらめている間は、設定はそのままで CPU に読み替える。
+    fn effective(&mut self, mut d: Desired, model: &str) -> Desired {
+        let wanted = (d.start_epoch, EngineKey::for_model(&d, model));
+        if self.recovery_for.as_ref() != Some(&wanted) {
+            self.recovery_for = Some(wanted);
+            self.recovery = Recovery::default();
+            if self
+                .shared
+                .status
+                .lock()
+                .unwrap()
+                .backend_fallback
+                .is_some()
+            {
+                self.set_status(|s| s.backend_fallback = None);
+            }
+        }
+        if self.recovery.on_cpu() {
+            d.global.backend = "cpu".into();
+            d.global.precision = "default".into(); // GPU 向けの指定は CPU の重みの持ち方を変えてしまう
+        }
+        d
     }
 
     fn build_engine(&self, d: &Desired, key: &EngineKey) -> ServerCoreResult<rvcn::Engine> {
@@ -2999,7 +3239,16 @@ impl Worker {
 
     /// 望む状態に合わせる。
     fn reconcile(&mut self) {
-        let d = self.shared.desired.lock().unwrap().clone();
+        let mut d = self.shared.desired.lock().unwrap().clone();
+        if d.running
+            && d.first_run
+            && self.shared.gpus_pending()
+            && !std::mem::replace(&mut self.waited_for_gpus, true)
+        {
+            self.set_status(|s| s.state = State::Loading);
+            self.shared.wait_for_gpus(FIRST_RUN_WAIT);
+            d = self.shared.desired.lock().unwrap().clone();
+        }
         let generation = d.generation;
         self.seen = generation;
         self.desired = d.clone();
@@ -3019,6 +3268,7 @@ impl Worker {
                 s.input_device = None;
                 s.output_device = None;
                 s.noise_gate_open = None;
+                s.backend_fallback = None;
                 if self.engine.is_none() {
                     s.engine = None;
                 }
@@ -3031,6 +3281,9 @@ impl Worker {
             self.engine = None;
             self.engine_epoch = d.engine_epoch;
         }
+        let wanted_backend = d.global.backend.clone();
+        let d = self.effective(d, &model);
+        self.desired = d.clone();
         let key = EngineKey::for_model(&d, &model);
         let mut rebuilt = false;
         if self.engine.as_ref().is_none_or(|(k, _)| *k != key) {
@@ -3138,9 +3391,10 @@ impl Worker {
                         &self.shared.opts.data_dir.join(BUILD_TIMES_FILE),
                         &serde_json::to_vec(&times).unwrap_or_default(),
                     );
-                    self.shared
-                        .speaker_rebuild
-                        .store(info.speaker_needs_rebuild, Ordering::Relaxed);
+                    self.shared.speaker_rebuild.store(
+                        info.speaker_needs_rebuild || self.recovery.on_cpu(),
+                        Ordering::Relaxed,
+                    );
                     let formant_delay_sec = if key.live_formant {
                         formant::delay_sec(info.in_sample_rate)
                     } else {
@@ -3187,7 +3441,16 @@ impl Worker {
                             .unwrap_or_else(|| "none".into()),
                         es.description
                     );
-                    self.set_status(|s| s.engine = Some(es));
+                    self.recovery.built(Instant::now());
+                    let fallback = self.recovery.on_cpu().then(|| BackendFallback {
+                        from: wanted_backend,
+                        to: key.backend.clone(),
+                        reason: self.gpu_error.clone(),
+                    });
+                    self.set_status(|s| {
+                        s.engine = Some(es);
+                        s.backend_fallback = fallback;
+                    });
                     self.applied_pitch = d.model_settings.pitch_shift as f32;
                     self.applied_speaker = d.model_settings.speaker_id;
                     self.applied_index = (
@@ -3201,7 +3464,17 @@ impl Worker {
                     rebuilt = true;
                 }
                 Err(e) => {
-                    self.fail(format!("engine: {}", e.message));
+                    if self.gpu_failed(&key.backend, &e, false) {
+                        return self.reconcile(); // GPU でもう一度か、CPU で。続けて失敗しても 2 回で終わる
+                    }
+                    self.fail(if self.recovery.on_cpu() {
+                        format!(
+                            "engine: {} (after the GPU failed: {})",
+                            e.message, self.gpu_error
+                        )
+                    } else {
+                        format!("engine: {}", e.message)
+                    });
                     self.mark_applied(generation);
                     return;
                 }
@@ -3529,7 +3802,7 @@ impl Worker {
             };
             match result {
                 Ok(out) => block.extend_from_slice(out),
-                Err(e) => error = Some(e.to_string()),
+                Err(e) => error = Some((key.backend.clone(), e)),
             }
             self.perf.index_ms_last = engine.index_ms();
             self.perf.resample_ms_last = engine.resample_ms();
@@ -3549,9 +3822,14 @@ impl Worker {
                 core_times = Some((engine.times(), engine.info().has_f0));
             }
         }
-        if let Some(e) = error {
+        if let Some((backend, e)) = error {
             self.buf_out = block;
-            self.fail(e);
+            let message = e.to_string();
+            if self.gpu_failed(&backend, &e.into(), true) {
+                self.rebuild = true;
+            } else {
+                self.fail(message);
+            }
             return;
         }
         // 入力が「エンジンの遅延 + 文脈 + 1 チャンク」より長く閉じていたら、出力も消す (文脈に残った音の名残を出さない)
@@ -3676,7 +3954,7 @@ impl Worker {
         self.after_state_change();
         while !self.shared.shutdown.load(Ordering::Acquire) {
             let generation = self.shared.desired.lock().unwrap().generation;
-            if generation != self.seen {
+            if std::mem::take(&mut self.rebuild) || generation != self.seen {
                 self.reconcile();
                 self.after_state_change();
                 // 経路を開き直した直後: 開いてからここまで (モニタを開く、後始末) の間にたまったマイク入力を捨ててから始める。
@@ -3733,7 +4011,7 @@ impl Worker {
                     s.sleep_inhibit_warning = Some(e);
                 });
             }
-            if self.engine.is_none() {
+            if self.engine.is_none() && !self.rebuild {
                 self.after_state_change(); // 変換中の失敗で止まった
             }
         }

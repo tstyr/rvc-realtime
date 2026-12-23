@@ -565,7 +565,9 @@ fn backend_packaged(name: &str, available: bool, reason: &str) -> bool {
 }
 
 async fn info(State(app): State<App>) -> Api {
-    let backends: Vec<Value> = server_core::backends()
+    let backends: Vec<Value> = app
+        .server_core
+        .backends()
         .into_iter()
         .map(|b| {
             let packaged = backend_packaged(b.backend.name(), b.available, &b.reason);
@@ -574,11 +576,7 @@ async fn info(State(app): State<App>) -> Api {
         .collect();
     let o = app.server_core.options();
     let cache = app.server_core.cache_info();
-    let available: Vec<String> = server_core::backends()
-        .into_iter()
-        .filter(|b| b.available)
-        .map(|b| b.backend.name().to_string())
-        .collect();
+    let defaults = app.server_core.default_settings();
     Ok(Json(json!({
         "name": "vcclient-server",
         "version": env!("CARGO_PKG_VERSION"),
@@ -589,9 +587,11 @@ async fn info(State(app): State<App>) -> Api {
         "gpu_cache": {"bytes": cache.total_bytes, "max_bytes": cache.max_bytes, "entries": cache.entries.len()},
         "arch": std::env::consts::ARCH,
         "backends": backends,
-        // 設定の初期値は macOS が "metal"、ほかは "cpu" (どの計算機でも動く)。recommended_backend は、この計算機で使えるものの中から勧める値
-        "default_backend": server_core::GlobalSettings::default().backend,
-        "recommended_backend": server_core::os::recommended_backend(&available),
+        // 設定の初期値は macOS が "metal"、ほかは "cpu" (どの計算機でも動く)。GPU の一覧があるビルド (Windows) では、GPU が
+        // 使えると分かれば "directml"。recommended_backend は、この計算機で使えるものの中から勧める値
+        "default_backend": defaults.backend,
+        "recommended_backend": app.server_core.recommended_backend(),
+        "gpus": app.server_core.gpus(),
         "priority": {"process": app.server_core.status().process_priority, "process_mode": o.process_priority.name(), "conversion_thread": app.server_core.thread_priority_applied()},
         "device_rate": o.device_rate,
         "shared_models": {"hubert": o.hubert.is_file(), "rmvpe": o.rmvpe.is_file()},
@@ -608,7 +608,7 @@ async fn info(State(app): State<App>) -> Api {
             // 音声デバイスを排他モードで開けるか (Windows だけ)。false なら route の input_exclusive / output_exclusive は無視される
             "exclusive_mode": server_core::CAPABILITY_EXCLUSIVE_MODE,
         },
-        "defaults": {"model": server_core::ModelSettings::default(), "global": server_core::GlobalSettings::default()},
+        "defaults": {"model": server_core::ModelSettings::default(), "global": defaults},
     })))
 }
 
@@ -827,7 +827,9 @@ async fn logs_get(State(_app): State<App>, Query(q): Query<LogsQuery>) -> Api {
 /// 環境の要約 (不具合の報告用。ログのダウンロードの先頭に付ける)。
 fn environment_summary(app: &App) -> String {
     let st = app.server_core.status();
-    let backends: Vec<String> = server_core::backends()
+    let backends: Vec<String> = app
+        .server_core
+        .backends()
         .into_iter()
         .map(|b| {
             if b.available {
@@ -846,9 +848,25 @@ fn environment_summary(app: &App) -> String {
         format!("{} {}", server_core::os::os_name(), std::env::consts::ARCH),
     );
     line("cpu", server_core::os::cpu_summary());
+    let gpus = app.server_core.gpus().map(|list| {
+        let each = |g: &server_core::Gpu| {
+            let state = g.reason.as_deref().unwrap_or("usable");
+            format!(
+                "[{}] {} {} MiB ({state})",
+                g.device, g.name, g.dedicated_mib
+            )
+        };
+        list.adapters
+            .iter()
+            .map(each)
+            .collect::<Vec<_>>()
+            .join("; ")
+    });
     line(
         "gpu",
-        server_core::os::gpu_summary().unwrap_or_else(|| "(not detected)".into()),
+        gpus.filter(|text| !text.is_empty())
+            .or_else(server_core::os::gpu_summary)
+            .unwrap_or_else(|| "(not detected)".into()),
     );
     line("backends", backends.join("; "));
     line(
