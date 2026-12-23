@@ -355,6 +355,64 @@ pub fn patched<T: Serialize + DeserializeOwned>(
     Ok((next, changed))
 }
 
+/// ディスク上の設定を読んだときに使えなかった項目の名前。値は持たない (デバイス名などをログに出さないため)。
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Ignored {
+    /// この版が知らない項目。
+    pub unknown: Vec<String>,
+    /// 型か範囲が合わず、既定値にした項目。
+    pub invalid: Vec<String>,
+}
+
+/// ディスク上の設定 (settings.json / meta.json) を寛容に読む。版が変わって項目が増減しても、ほかの設定は残す。
+/// 項目名の一覧は既定値を JSON にしたものから得る。全体が正しくなければ既定値に 1 項目ずつ重ね、型か範囲が合わない項目だけを捨てるので、
+/// 結果は必ず `valid` を満たす。API の入力には使わない (`patched` と `split_patch` は厳密なまま)。
+pub(crate) fn lenient<T: Serialize + DeserializeOwned + Default>(
+    stored: &Value,
+    name: &str,
+    valid: impl Fn(&T) -> bool,
+    ignored: &mut Ignored,
+) -> T {
+    let Some(stored) = stored.as_object() else {
+        ignored.invalid.push(name.to_string());
+        return T::default();
+    };
+    let Ok(mut merged) = serde_json::to_value(T::default()) else {
+        return T::default();
+    };
+    let path = |key: &str| {
+        if name.is_empty() {
+            key.to_string()
+        } else {
+            format!("{name}.{key}")
+        }
+    };
+    let (known, unknown): (Vec<_>, Vec<_>) = stored
+        .iter()
+        .partition(|(key, _)| merged.get(key).is_some());
+    ignored
+        .unknown
+        .extend(unknown.iter().map(|(key, _)| path(key)));
+    // まず全部をまとめて試す。正しいファイルは、項目の順番や組み合わせによらずそのまま読める
+    let mut all = merged.clone();
+    for (key, value) in &known {
+        all[*key] = (*value).clone();
+    }
+    if let Some(v) = serde_json::from_value::<T>(all).ok().filter(|v| valid(v)) {
+        return v;
+    }
+    for (key, value) in known {
+        let mut next = merged.clone();
+        next[key] = value.clone();
+        if serde_json::from_value::<T>(next.clone()).is_ok_and(|v| valid(&v)) {
+            merged = next;
+        } else {
+            ignored.invalid.push(path(key));
+        }
+    }
+    serde_json::from_value(merged).unwrap_or_default()
+}
+
 /// `PATCH /settings` の本文を、モデルごとの項目と全体の項目に分ける。
 /// 平らな形 (`{"pitch_shift": 2, "threads": 4}`) と、`GET` と同じ 2 階層 (`{"model": {...}, "global": {...}}`) のどちらも受ける。
 pub fn split_patch(patch: &Value) -> ServerCoreResult<(Map<String, Value>, Map<String, Value>)> {
@@ -432,6 +490,52 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn stored_settings_keep_every_usable_key() {
+        let global = GlobalSettings {
+            threads: 7,
+            input_gain_db: -3.5,
+            gpu_device: Some(1),
+            noise_gate: true,
+            ..Default::default()
+        };
+        let valid = |g: &GlobalSettings| g.validate().is_ok();
+        let mut ignored = Ignored::default();
+        // すべて正しいファイルはそのまま戻る
+        let full = serde_json::to_value(&global).unwrap();
+        assert_eq!(lenient(&full, "global", valid, &mut ignored), global);
+        assert_eq!(ignored, Ignored::default());
+        // 未知の項目、型違い、範囲外は、その項目だけが対象
+        let mut stored = full;
+        stored["future_option"] = json!(true);
+        stored["threads"] = json!("many");
+        stored["input_gain_db"] = json!(99);
+        stored["sola_sec"] = json!(0.015);
+        let got = lenient(&stored, "global", valid, &mut ignored);
+        assert_eq!(
+            got,
+            GlobalSettings {
+                gpu_device: Some(1),
+                noise_gate: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(ignored.unknown, ["global.future_option"]);
+        let mut invalid = ignored.invalid;
+        invalid.sort();
+        assert_eq!(
+            invalid,
+            ["global.input_gain_db", "global.sola_sec", "global.threads"]
+        );
+        // オブジェクトでなければ丸ごと既定値
+        let mut ignored = Ignored::default();
+        assert_eq!(
+            lenient(&json!(5), "global", valid, &mut ignored),
+            GlobalSettings::default()
+        );
+        assert_eq!(ignored.invalid, ["global"]);
     }
 
     #[test]
