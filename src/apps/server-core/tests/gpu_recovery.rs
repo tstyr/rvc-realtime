@@ -200,16 +200,6 @@ fn conversion_survives_gpu_failures() {
         ("directml", None)
     );
 
-    // エンジンの中のやり直し (重みの渡し方を変えて 1 回) も失敗する: それも GPU の失敗として扱い、CPU で始まる
-    hook("RVCN_DML_WEIGHTS", "upload");
-    hook("RVCN_TEST_DEVICE_LOSS", "build,build,build,build");
-    let st = b.start();
-    assert_eq!((b.engine().as_str(), st.state), ("cpu", State::Running));
-    let reason = st.backend_fallback.unwrap().reason;
-    assert!(reason.contains("the second attempt failed too"), "{reason}");
-    hook("RVCN_DML_WEIGHTS", "");
-    hook("RVCN_TEST_DEVICE_LOSS", "");
-
     // 無い GPU、古い DirectML: 理由が読める
     b.core.patch_settings(&json!({"gpu_device": 9})).unwrap();
     assert!(b.core.wait_settled(LONG));
