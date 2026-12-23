@@ -204,6 +204,15 @@ export const ms: Dict = {
   overrunsHelp:
     "blok yang pemprosesannya mengambil masa lebih lama daripada panjang cebisan (audio terputus di situ)",
   backendReason: "{name}: tidak tersedia — {reason}",
+  gpuDevice: "GPU",
+  gpuAutomatic: "Automatik",
+  gpuAutomaticNow: "Automatik ({name})",
+  gpuMissing: "GPU {number} (tidak ditemui)",
+  gpuSearching: "Mencari GPU…",
+  cpuFallback: "GPU tidak dapat digunakan, jadi penukaran dijalankan pada CPU. Tetapan anda tidak berubah.",
+  cpuFallbackAdvice:
+    "CPU lebih perlahan. Jika audio terputus-putus, pilih panjang cebisan yang lebih besar. Jika kerap berlaku, kemas kini pemacu grafik dan mulakan semula komputer.",
+  retryGpu: "Cuba GPU semula",
   serverDevices: "Peranti komputer pelayan",
   browserDevices: "Peranti pelayar ini",
   netMonitor: "Monitor (pelayar ini)",

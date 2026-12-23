@@ -207,6 +207,16 @@ export const it: Dict = {
   overrunsHelp:
     "blocchi la cui elaborazione ha richiesto più della lunghezza del blocco (lì l'audio si è interrotto)",
   backendReason: "{name}: non disponibile — {reason}",
+  gpuDevice: "GPU",
+  gpuAutomatic: "Automatica",
+  gpuAutomaticNow: "Automatica ({name})",
+  gpuMissing: "GPU {number} (non trovata)",
+  gpuSearching: "Ricerca delle GPU…",
+  cpuFallback:
+    "La GPU non può essere usata, quindi la conversione viene eseguita sulla CPU. Le impostazioni non sono cambiate.",
+  cpuFallbackAdvice:
+    "La CPU è più lenta. Se l'audio si interrompe, scegli una lunghezza del blocco maggiore. Se succede di nuovo, aggiorna il driver grafico e riavvia il computer.",
+  retryGpu: "Riprova con la GPU",
   serverDevices: "Dispositivi del computer server",
   browserDevices: "Dispositivi di questo browser",
   netMonitor: "Monitor (questo browser)",

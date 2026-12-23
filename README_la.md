@@ -34,7 +34,7 @@ Exemplaria alio extractore proprietatum instituta, velut HuBERT Iaponico, adhibe
 
 | OS | Machinae computandi | Requisita |
 |---|---|---|
-| Windows 10 / 11 (x64) | CPU, DirectML | AVX2. DirectML GPU requirit quae Direct3D 12 sustinet (cuiusvis fabricatoris) |
+| Windows 10 / 11 (x64) | CPU, DirectML | AVX2. DirectML GPU requirit quae Direct3D 12 sustinet (cuiusvis fabricatoris). Requiritur etiam gradus facultatum DirectML 5.1 (in Windows build 26100 et recentioribus probatum); cum DirectML vetustiore programma in CPU currit |
 | macOS 14 vel recentior | Metal | Apple silicon |
 | Linux (x86-64) | CPU, TensorRT | AVX2, glibc 2.39 vel recentior, ALSA. TensorRT GPU NVIDIA et agitatorem eius requirit |
 

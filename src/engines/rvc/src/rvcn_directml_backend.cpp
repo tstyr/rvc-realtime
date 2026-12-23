@@ -61,6 +61,9 @@ template <class F>
 int guarded(int code, char* err, size_t errn, F&& f) noexcept {
   try {
     return f();
+  } catch (const dml::GpuError& e) {
+    std::snprintf(err, errn, "%s", e.what());
+    return RVCN_ERR_GPU;
   } catch (const std::bad_alloc&) {
     std::snprintf(err, errn, "out of memory");
   } catch (const std::exception& e) {
@@ -71,10 +74,42 @@ int guarded(int code, char* err, size_t errn, F&& f) noexcept {
   return code;
 }
 
+#ifdef RVCN_TEST_HOOKS
+// Builds for testing the recovery only (cargo feature `test-hooks`).  RVCN_TEST_DEVICE_LOSS is a comma-separated list; every
+// entry removes the GPU device of a stream once, in order: a number after that many converted chunks, "build" while the
+// next stream is created.
+struct TestLoss {
+  std::mutex m;
+  std::string list;
+  size_t next = 0;
+  int chunks = 0;
+  void step(ID3D12Device* d3d, bool building) {
+    std::lock_guard<std::mutex> lock(m);
+    char now[256] = {};
+    GetEnvironmentVariableA("RVCN_TEST_DEVICE_LOSS", now, sizeof now);
+    if (list != now) list = now, next = 0, chunks = 0;
+    if (next >= list.size()) return;
+    const std::string entry = list.substr(next, list.find(',', next) - next);
+    if ((entry == "build") != building || (!building && ++chunks <= std::atoi(entry.c_str()))) return;
+    chunks = 0;
+    next += entry.size() + 1;
+    ID3D12Device5* d5 = nullptr;
+    if (FAILED(d3d->QueryInterface(IID_PPV_ARGS(&d5)))) return;
+    std::fprintf(stderr, "[rvcn] test hook: removing the GPU device (%s)\n", entry.c_str());
+    d5->RemoveDevice();
+    d5->Release();
+  }
+};
+TestLoss g_test_loss;
+#endif
+
 int d_process_impl(void* self, const float* window, const float* feature, float* out,
                    double* times, char* err, size_t errn, rvcn::debug::LayerCapture* capture = nullptr) {
   auto* b = static_cast<DirectmlBackend*>(self);
   return guarded(RVCN_ERR_RUNTIME, err, errn, [&] {
+#ifdef RVCN_TEST_HOOKS
+    g_test_loss.step(b->dev->d3d, false);
+#endif
     b->sp->process_window(*b->be, window, out, nullptr, nullptr, feature, capture);
     b->be->prepare();  // record-once: nothing to do after the first time
     times[0] = times[1] = times[2] = 0;  // one graph: no per-stage times
@@ -160,6 +195,9 @@ int create_once(const rvcn_backend_params* p, rvcn_backend_instance* out, int we
   po.pitch = p->pitch_semitones;
   if (p->seed) po.seed = p->seed;
   b->dev = std::make_unique<dml::Device>(std::string(), p->device);
+#ifdef RVCN_TEST_HOOKS
+  g_test_loss.step(b->dev->d3d, true);
+#endif
   if (weights) b->dev->weights_from_upload = weights > 0;
   used_upload = b->dev->weights_from_upload;
   const double t_dev = dml::qpc_ms();
@@ -299,8 +337,60 @@ extern "C" int rvcn_directml_create(const rvcn_backend_params* p, rvcn_backend_i
     *out = blank;
     try {
       return create_once(p, out, -1, upload);
-    } catch (const std::exception& second) {  // the first failure is usually the one that explains the problem
-      throw std::runtime_error(lost + "; the second attempt failed too: " + second.what());
+    } catch (const dml::GpuError& second) {  // the first failure is usually the one that explains the problem
+      throw dml::GpuError(lost + "; the second attempt failed too: " + second.what());
     }
+  });
+}
+
+// rvcn_probe_gpus: devices are created and released again, nothing is compiled.
+int rvcn_directml_probe(rvcn_gpu_info* list, int32_t capacity, int32_t* count, char* err, size_t errn) {
+  return guarded(RVCN_ERR_GPU, err, errn, [&] {
+    const auto factory = dml::dxgi_factory();
+    const auto all = dml::hardware_adapters(factory.get());
+    std::unique_ptr<dml::DirectMl> directml;
+    std::string no_directml;
+    try {
+      directml = std::make_unique<dml::DirectMl>();
+    } catch (const dml::GpuError& e) {
+      no_directml = e.what();
+    }
+    std::vector<rvcn_gpu_info> found(all.size());
+    std::vector<char> d3d12(all.size());
+    for (size_t i = 0; i < all.size(); ++i) {
+      rvcn_gpu_info& g = found[i];
+      g.device = int32_t(i);
+      g.duplicate_of = -1;
+      g.vendor_id = all[i].desc.VendorId;
+      g.dedicated_bytes = all[i].desc.DedicatedVideoMemory;
+      std::snprintf(g.name, sizeof g.name, "%s", all[i].name.c_str());
+      if (all[i].indirect_display())
+        for (size_t k = 0; k < all.size() && g.duplicate_of < 0; ++k)
+          if (k != i && all[k].same_card(all[i]) && !all[k].indirect_display()) g.duplicate_of = int32_t(k);
+      if (g.duplicate_of >= 0) continue;
+      try {
+        const auto d3d = all[i].create_device();
+        d3d12[i] = 1;
+        if (!directml) throw dml::GpuError(no_directml);
+        dml::require_feature_level(dml::max_feature_level(directml->device(d3d.get()).get()));
+        g.usable = 1;
+      } catch (const dml::GpuError& e) {
+        std::snprintf(g.reason, sizeof g.reason, "%s", e.what());
+      }
+    }
+    for (size_t i = 0; i < all.size(); ++i)
+      if (const int32_t k = found[i].duplicate_of; k >= 0) {
+        d3d12[i] = d3d12[size_t(k)];
+        found[i].usable = found[size_t(k)].usable;
+        std::memcpy(found[i].reason, found[size_t(k)].reason, sizeof found[i].reason);
+      }
+    // The same rule as dml::pick_adapter, answered from what was found above.
+    bool chosen = false;
+    for (const auto& a : dml::automatic_order(factory.get()))
+      for (size_t i = 0; i < all.size() && !chosen; ++i)
+        if (d3d12[i] && !std::memcmp(&all[i].desc.AdapterLuid, &a.desc.AdapterLuid, sizeof(LUID))) chosen = found[i].automatic = 1;
+    *count = int32_t(found.size());
+    for (size_t i = 0; i < found.size() && i < size_t(capacity); ++i) list[i] = found[i];
+    return int(RVCN_OK);
   });
 }

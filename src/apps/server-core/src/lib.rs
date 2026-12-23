@@ -19,6 +19,7 @@ pub mod device;
 pub mod error;
 pub mod fetch;
 pub mod gpu_runtime;
+pub mod gpus;
 pub mod models;
 pub mod noise_gate;
 pub mod os;
@@ -33,12 +34,13 @@ pub mod shared;
 pub mod wasapi_exclusive;
 
 pub use crate::service::{
-    BuildStatus, EngineIndexStatus, EngineStatus, InputKind, MAX_REPLAY_SECONDS, ModelPatch,
-    OutputKind, PerfStatus, ReplayF0Trace, ReplayOptions, ReplayProgress, ReplayResult, Route,
-    ServerCore, ServerCoreOptions, State, Status,
+    BackendFallback, BuildStatus, EngineIndexStatus, EngineStatus, InputKind, MAX_REPLAY_SECONDS,
+    ModelPatch, OutputKind, PerfStatus, ReplayF0Trace, ReplayOptions, ReplayProgress, ReplayResult,
+    Route, ServerCore, ServerCoreOptions, State, Status,
 };
 pub use error::{ServerCoreError, ServerCoreResult};
 pub use gpu_runtime::{GpuRuntimeState, GpuRuntimeStatus};
+pub use gpus::{Gpu, GpuList};
 pub use models::{INDEX_DIM, ModelMeta, ModelStore, check_index};
 pub use os::{ProcessPriority, ThreadPriority};
 pub use port::{OutBlock, PortStatus, StreamPort};

@@ -13,6 +13,7 @@ license = "MIT"
 # エンジンに組み込む GPU バックエンド。macOS: --features metal、Windows: --features directml (Linux の TensorRT は実行時に読み込む)。
 metal = ["server-core/metal"]
 directml = ["server-core/directml"]
+test-hooks = ["directml", "server-core/test-hooks"]  # GPU の喪失を起こすテスト用 (配布するビルドでは指定しない)
 
 [dependencies]
 server-core = { path = "../server-core" }

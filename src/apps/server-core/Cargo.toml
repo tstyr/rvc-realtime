@@ -13,6 +13,7 @@ license = "MIT"
 # エンジンに組み込む GPU バックエンド (src/crates/rvcn の同名の feature)。TensorRT は実行時に読み込むので feature は無い。
 metal = ["rvcn/metal"]        # macOS
 directml = ["rvcn/directml"]  # Windows
+test-hooks = ["directml", "rvcn/test-hooks"]  # GPU の喪失を起こすテスト用 (配布するビルドでは指定しない)
 
 [dependencies]
 rvcn = { path = "../../crates/rvcn" }

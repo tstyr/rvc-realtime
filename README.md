@@ -2,6 +2,8 @@
 
 このリポジトリでは、Windows 11 と Radeon RX 7600 で、手持ちの RVC モデルを使うリアルタイム音声変換を検証しています。VCClient v3 の DirectML は移行候補です。モデル互換性と音質、遅延、長時間の安定性を現用環境と比較して採否を決めます。
 
+NVIDIA の GPU では、GeForce GTX 1070 で DirectML の変換を確認しました。GPU の自動選択と、失敗したときの CPU への切り替えも GTX 1070 で確認したもので、Radeon ではまだ試していません。
+
 - [Windows でのビルドと起動](docs/development.md)
 - [ハードウェアと検証状況](docs/hardware-support.md)
 - [モデル互換性](docs/compatibility.md)
@@ -44,7 +46,7 @@ v3 は作り直した版です。v2 までの設定、データ、API との互�
 
 | OS | バックエンド | 動作条件 |
 |---|---|---|
-| Windows 10 / 11 (x64) | CPU、DirectML | AVX2。DirectML は Direct3D 12 対応の GPU (メーカーは問いません) |
+| Windows 10 / 11 (x64) | CPU、DirectML | AVX2。DirectML は Direct3D 12 対応の GPU (メーカーは問いません)。Windows に入っている DirectML が機能レベル 5.1 未満だと GPU は使えず、CPU で動きます (build 26100 以降で動作を確認) |
 | macOS 14 以降 | Metal | Apple シリコン |
 | Linux (x86-64) | CPU、TensorRT | AVX2、glibc 2.39 以降、ALSA。TensorRT は NVIDIA の GPU とドライバ |
 
@@ -187,7 +189,12 @@ Linux では `./vcclient-app` (サーバだけなら `./vcclient-server`) です
 
 「詳細メニュー」→「詳細設定」でバックエンドを選びます。その配布物で使えるものだけが出ます。
 
-- **Windows (DirectML)** と **macOS (Metal)** は、追加の準備は要りません。
+- **Windows (DirectML)** は、初めて起動したときに自動で選ばれます。NVIDIA と AMD の GPU に対応します。Windows の build 26100 (Windows 11 24H2 の世代)
+  以降なら、追加の準備は要りません。それより前の Windows では、OS に入っている DirectML が古くて GPU を使えないことがあります。
+  GPU が使えない PC や、専用メモリが約 2 GB に満たない PC では CPU が選ばれます。
+  GPU が複数あるときは、「詳細設定」の「GPU」で選べます。以前の版から使っている場合、設定は変わりません。CPU のままなら、
+  バックエンドで `directml` を選んでください。
+- **macOS (Metal)** も、追加の準備は要りません。
 - **Linux (TensorRT)** は、NVIDIA のドライバに加えて、NVIDIA の TensorRT-RTX と CUDA のランタイムライブラリが必要です。
   配布物には入っていません。「詳細設定」のバックエンドの欄にある取得のボタンを押すと、NVIDIA の配布元から取得して
   データの置き場に保存します (取得は約 90 MB、保存後は約 210 MB)。取得すると、NVIDIA のライセンスに同意したことになります。
@@ -196,6 +203,9 @@ Linux では `./vcclient-app` (サーバだけなら `./vcclient-server`) です
   TensorRT が出ません。使うときは、[Linux の TensorRT 用プラグイン](#linux-の-tensorrt-用プラグイン) の手順で作って、配布物のフォルダに置いてください。
 
 設定を変えると、GPU 向けにエンジンを組み立て直すので、数秒待つことがあります。
+
+GPU が変換の途中で使えなくなると、CPU で変換を続け、画面に理由を表示します。設定はそのままで、「GPU をもう一度試す」を押すか、
+次に開始したときに GPU から試します。何度も起きるときは [トラブルシューティング](docs/troubleshooting.md#gpu-の初期化または起動に失敗する) を参照してください。
 
 ### ほかの端末のブラウザから使う
 

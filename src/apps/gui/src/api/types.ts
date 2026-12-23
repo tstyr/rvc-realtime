@@ -241,6 +241,10 @@ export interface Status {
   data_epoch?: number;
   /** GPU 用ライブラリの状態。対象外の OS では null (古いサーバには無い)。 */
   gpu_runtime?: GpuRuntimeStatus | null;
+  /** GPU が使えず、いまの変換を CPU で続けているときだけ入る (設定は変わらない)。古いサーバには無い。 */
+  backend_fallback?: { from: BackendName; to: BackendName; reason: string } | null;
+  /** GPU の一覧 (`info.gpus`) がそろったか。古いサーバには無い。 */
+  gpus_ready?: boolean;
 }
 
 // ---- GPU 用ライブラリ (NVIDIA の TensorRT / CUDA)
@@ -287,6 +291,21 @@ export interface BackendInfo {
   reason: string | null;
 }
 
+/** 設定 `gpu_device` で選べる GPU。 */
+export interface GpuInfo {
+  device: number;
+  /** 同じ GPU がリモートデスクトップなどのためにもう一度並んでいるときの番号。 */
+  also_listed_as: number[];
+  name: string;
+  vendor: "nvidia" | "amd" | "intel" | "other";
+  dedicated_mib: number;
+  usable: boolean;
+  /** 使えない理由。 */
+  reason: string | null;
+  /** `gpu_device` が null のときに使われる GPU か。 */
+  automatic: boolean;
+}
+
 export interface Info {
   name: string;
   version: string;
@@ -296,6 +315,8 @@ export interface Info {
   backends: BackendInfo[];
   default_backend: BackendName;
   recommended_backend: BackendName;
+  /** GPU の一覧 (DirectML を含むビルドだけ)。調べ終わるまで ready は false。古いサーバには無い。 */
+  gpus?: { ready: boolean; error: string | null; adapters: GpuInfo[] } | null;
   priority: { process: string; process_mode: string; conversion_thread: string };
   gpu_cache: { bytes: number; max_bytes: number; entries: number };
   shared_model_files: SharedModelFiles;

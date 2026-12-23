@@ -41,8 +41,11 @@ extern "C" {
 #define RVCN_ABI_VERSION 5
 
 /* RVCN_ERR_UNSUPPORTED: the backend is not part of this build / cannot be loaded on this machine, or the operation
- * needs the stream to be created again (e.g. speaker change on a GPU backend). */
-enum { RVCN_OK = 0, RVCN_ERR_ARG = -1, RVCN_ERR_LOAD = -2, RVCN_ERR_RUNTIME = -3, RVCN_ERR_UNSUPPORTED = -4 };
+ * needs the stream to be created again (e.g. speaker change on a GPU backend).
+ * RVCN_ERR_GPU: the GPU, its driver or its run-time library failed (device lost, no video memory left, adapter not found
+ * or not usable) while the stream was created or a chunk was converted.  The files and settings were not the problem; the
+ * CPU backend, or a new stream on the same GPU, may work.  Reported by the DirectML backend. */
+enum { RVCN_OK = 0, RVCN_ERR_ARG = -1, RVCN_ERR_LOAD = -2, RVCN_ERR_RUNTIME = -3, RVCN_ERR_UNSUPPORTED = -4, RVCN_ERR_GPU = -5 };
 enum { RVCN_F0_ROLLING = 0, RVCN_F0_FULL = 1 };
 /* bit flags for rvcn_config.fp16_storage (weights kept in fp16, arithmetic is always fp32) */
 enum { RVCN_FP16_HUBERT = 1, RVCN_FP16_RMVPE = 2, RVCN_FP16_SYNTH = 4 };
@@ -183,7 +186,7 @@ typedef struct rvcn_stream_config {
   float protect;           /* rvcn_stream_config_init sets 0.5 */
   int32_t f0_mode;         /* create.  RVCN_F0_ROLLING (default) / RVCN_F0_FULL */
   int32_t precision;       /* create.  RVCN_PRECISION_* */
-  int32_t device;          /* create.  GPU index (<0: default device) */
+  int32_t device;          /* create.  GPU index (<0: default device); DirectML: see rvcn_probe_gpus */
   int32_t threads;         /* create.  CPU threads (CPU backend: all stages; Metal: the RMVPE stage; others: ignored) */
   const int32_t* cpus;     /* create.  optional affinity: logical CPU per thread.  cpus[0] is applied to the thread
                               that calls rvcn_stream_create, cpus[1..] to the pool workers. */
@@ -295,7 +298,8 @@ RVCN_API int rvcn_stream_get_info(const rvcn_stream* s, rvcn_stream_info* info);
  *   - Real-time use: pass chunk_in_samples per call (or the device's own period: the conversion then runs in the call
  *     that completes the chunk) and give out room for rvcn_stream_output_bound(s, n_in) samples.  In this pattern the
  *     call allocates nothing.
- * On RVCN_ERR_RUNTIME (a backend failure) the chunk being converted is lost; call rvcn_stream_reset before going on. */
+ * On RVCN_ERR_RUNTIME (a backend failure) the chunk being converted is lost; call rvcn_stream_reset before going on.
+ * After RVCN_ERR_GPU the stream has to be destroyed and created again. */
 RVCN_API int rvcn_stream_process(rvcn_stream* s, const float* in, int32_t n_in, float* out, int32_t out_capacity, int32_t* n_out);
 /* CPU/DirectML: like process(), with equally long and time-aligned raw (RMVPE) and HuBERT lanes.
  * Start on a fresh/reset stream and supply both lanes on every nonempty call until reset. Flush
@@ -428,6 +432,23 @@ typedef struct rvcn_model_info {
   int32_t reserved;
 } rvcn_model_info;
 RVCN_API int rvcn_probe_model(const char* synth_path, rvcn_model_info* info);
+
+/* Lists the GPUs a backend can be given with rvcn_stream_config.device, in that order, without compiling anything.
+ * Creates (and releases) one device per GPU, which takes from some 100 ms to several seconds: not for an audio thread.
+ * `count` receives the number of GPUs; the first `capacity` of them are written to `list`.  Only RVCN_BACKEND_DIRECTML
+ * has a list; the other backends and builds without it return RVCN_ERR_UNSUPPORTED. */
+typedef struct rvcn_gpu_info {
+  int32_t device;           /* value for rvcn_stream_config.device */
+  int32_t duplicate_of;     /* >= 0: the same GPU as that entry, listed again for a remote or virtual display; -1: none */
+  int32_t usable;           /* 0: a stream cannot be created on it; the reason is in `reason` */
+  int32_t automatic;        /* 1: the one that device = -1 takes */
+  uint32_t vendor_id;       /* PCI: 0x10de NVIDIA, 0x1002 AMD, 0x8086 Intel */
+  uint32_t reserved;
+  uint64_t dedicated_bytes; /* dedicated video memory (small for GPUs that share the main memory) */
+  char name[128];           /* UTF-8 */
+  char reason[256];
+} rvcn_gpu_info;
+RVCN_API int rvcn_probe_gpus(int32_t backend, rvcn_gpu_info* list, int32_t capacity, int32_t* count);
 
 /* Backends.  rvcn_backend_name: "cpu" / "tensorrt" / "directml" / "metal" (NULL for an unknown id).
  * rvcn_backend_status: 1 = usable on this machine, 0 = not (reason is written to `reason`: not part of this build,

@@ -34,7 +34,7 @@ Models trained with another feature extractor, such as a Japanese HuBERT, cannot
 
 | OS | Backends | Requirements |
 |---|---|---|
-| Windows 10 / 11 (x64) | CPU, DirectML | AVX2. DirectML needs a Direct3D 12 GPU (any vendor) |
+| Windows 10 / 11 (x64) | CPU, DirectML | AVX2. DirectML needs a Direct3D 12 GPU (any vendor). It also needs DirectML feature level 5.1, confirmed on Windows build 26100 and later; with an older DirectML the app runs on the CPU |
 | macOS 14 or later | Metal | Apple silicon |
 | Linux (x86-64) | CPU, TensorRT | AVX2, glibc 2.39 or later, ALSA. TensorRT needs an NVIDIA GPU and driver |
 
@@ -184,7 +184,12 @@ when the processing time in "Performance" stays below the chunk length.
 
 Choose the backend in "More options" → "Advanced settings". Only the backends that the download supports are listed.
 
-- **Windows (DirectML)** and **macOS (Metal)** need no extra setup.
+- **Windows (DirectML)** is chosen automatically on the first start. NVIDIA and AMD GPUs are supported, and Windows build
+  26100 (the generation of Windows 11 24H2) or later needs no extra setup. On older Windows versions the DirectML that comes
+  with the system can be too old for the GPU to be used. The CPU is chosen when no GPU can be used or the GPU has less than
+  about 2 GB of dedicated memory. With several GPUs, choose one under "GPU" in the advanced settings. If you used an earlier
+  version, your settings stay as they are; if the backend is still CPU, choose `directml`.
+- **macOS (Metal)** needs no extra setup.
 - **Linux (TensorRT)** needs the NVIDIA driver and the NVIDIA TensorRT-RTX and CUDA runtime libraries, which are
   not included in the download. Press the download button in the backend section of "Advanced settings" to get them
   from NVIDIA's distribution and store them in the data folder (about 90 MB to download, about 210 MB on disk).
@@ -194,6 +199,10 @@ Choose the backend in "More options" → "Advanced settings". Only the backends 
   in the folder of the download.
 
 Changing a setting rebuilds the engine for the GPU, which can take a few seconds.
+
+If the GPU stops working during a conversion, the conversion continues on the CPU and the screen shows the reason. Your
+settings stay as they are; the GPU is tried again when you press "Try the GPU again" or start the next conversion. If it
+keeps happening, see [Troubleshooting](docs/troubleshooting.md#gpu-の初期化または起動に失敗する) (Japanese).
 
 ### Using it from a browser on another device
 

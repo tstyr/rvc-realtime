@@ -35,7 +35,7 @@ Python ή PyTorch, και κάθε πακέτο λήψης είναι περίπ
 
 | OS | Backends | Απαιτήσεις |
 |---|---|---|
-| Windows 10 / 11 (x64) | CPU, DirectML | AVX2. Το DirectML χρειάζεται GPU με υποστήριξη Direct3D 12 (οποιουδήποτε κατασκευαστή) |
+| Windows 10 / 11 (x64) | CPU, DirectML | AVX2. Το DirectML χρειάζεται GPU με υποστήριξη Direct3D 12 (οποιουδήποτε κατασκευαστή). Χρειάζεται επίσης επίπεδο δυνατοτήτων DirectML 5.1 (επιβεβαιωμένο από το Windows build 26100 και μετά)· με παλαιότερο DirectML η εφαρμογή τρέχει στη CPU |
 | macOS 14 ή νεότερο | Metal | Apple silicon |
 | Linux (x86-64) | CPU, TensorRT | AVX2, glibc 2.39 ή νεότερο, ALSA. Το TensorRT χρειάζεται GPU και πρόγραμμα οδήγησης NVIDIA |
 

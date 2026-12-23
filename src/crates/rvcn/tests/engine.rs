@@ -70,6 +70,49 @@ fn flush_steps_preserve_the_batch_tail_and_expose_each_f0_window() {
 }
 
 #[test]
+fn gpu_list_follows_the_device_numbers() {
+    for backend in [Backend::Cpu, Backend::TensorRt, Backend::Metal] {
+        assert!(matches!(
+            rvcn::probe_gpus(backend),
+            Err(Error::Unsupported(_))
+        ));
+    }
+    let found = rvcn::probe_gpus(Backend::DirectMl);
+    if cfg!(not(feature = "directml")) {
+        assert!(matches!(found, Err(Error::Unsupported(_))));
+        return;
+    }
+    // GPU の無い計算機では空
+    let list = found.unwrap();
+    println!("{list:#?}");
+    for (i, g) in list.iter().enumerate() {
+        assert_eq!(g.device as usize, i);
+        assert!(!g.name.is_empty());
+        assert!(g.unusable.as_ref().is_none_or(|r| !r.is_empty()));
+        if let Some(k) = g.duplicate_of {
+            let original = &list[k as usize];
+            assert_eq!(original.duplicate_of, None);
+            assert_eq!((&original.name, &original.unusable), (&g.name, &g.unusable));
+        }
+    }
+    let automatic = list.iter().filter(|g| g.automatic).count();
+    assert!(automatic <= 1 && (automatic == 1 || list.iter().all(|g| g.unusable.is_some())));
+}
+
+#[cfg(feature = "directml")]
+#[test]
+fn a_missing_gpu_is_reported_as_a_gpu_error() {
+    let Some(a) = assets() else { return };
+    let cfg = Config {
+        backend: Backend::DirectMl,
+        device: Some(99),
+        ..config(&a, "test_voice_v2_40k")
+    };
+    let e = Engine::new(&cfg).err().unwrap();
+    assert!(matches!(&e, Error::Gpu(m) if m.contains("99")), "{e:?}");
+}
+
+#[test]
 fn backends_and_probe() {
     assert_eq!(rvcn::abi_version(), 5);
     let list = rvcn::backends();

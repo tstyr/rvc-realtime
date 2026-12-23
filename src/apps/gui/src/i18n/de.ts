@@ -207,6 +207,16 @@ export const de: Dict = {
   overrunsLine: "Überschreitungen: {n}",
   overrunsHelp: "Blöcke, deren Verarbeitung länger dauerte als die Chunk-Länge (dort gab es Aussetzer)",
   backendReason: "{name}: nicht verfügbar — {reason}",
+  gpuDevice: "GPU",
+  gpuAutomatic: "Automatisch",
+  gpuAutomaticNow: "Automatisch ({name})",
+  gpuMissing: "GPU {number} (nicht gefunden)",
+  gpuSearching: "GPUs werden gesucht…",
+  cpuFallback:
+    "Die GPU kann nicht verwendet werden, deshalb läuft die Umwandlung auf der CPU. Ihre Einstellungen wurden nicht geändert.",
+  cpuFallbackAdvice:
+    "Die CPU ist langsamer. Wenn der Ton aussetzt, wählen Sie eine größere Chunk-Länge. Tritt das wiederholt auf, aktualisieren Sie den Grafiktreiber und starten Sie den Rechner neu.",
+  retryGpu: "GPU erneut versuchen",
   serverDevices: "Geräte des Server-Rechners",
   browserDevices: "Geräte dieses Browsers",
   netMonitor: "Monitor (dieser Browser)",

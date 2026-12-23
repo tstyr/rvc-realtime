@@ -16,7 +16,9 @@
 //! GPU バックエンドは作成したスレッドで使い続けるのが無難 (別スレッドへ移すこと自体は可能)。
 //! CPU バックエンドでスレッドを CPU に固定する場合、`cpus[0]` は `Engine::new` を呼んだスレッドに適用される
 //! (変換スレッドの上で作成すること)。
+mod gpus;
 pub mod sys;
+pub use gpus::{GpuInfo, probe_gpus};
 
 use std::{
     ffi::{CStr, CString, c_char},
@@ -323,21 +325,29 @@ pub enum Error {
     Runtime(String),
     /// バックエンドがこのビルド / この環境で使えない、または作り直しが必要な操作。
     Unsupported(String),
+    /// GPU、そのドライバ、または実行時ライブラリの失敗 (デバイスの喪失、メモリ不足、GPU が見つからない / 使えない)。
+    /// ファイルや設定の誤りではないので、作り直すか CPU にすれば動くことがある。いまは DirectML だけが返す。
+    Gpu(String),
 }
 
 impl Error {
     pub fn message(&self) -> &str {
         match self {
-            Error::Argument(m) | Error::Load(m) | Error::Runtime(m) | Error::Unsupported(m) => m,
+            Error::Argument(m)
+            | Error::Load(m)
+            | Error::Runtime(m)
+            | Error::Unsupported(m)
+            | Error::Gpu(m) => m,
         }
     }
-    /// "argument" / "load" / "runtime" / "unsupported"
+    /// "argument" / "load" / "runtime" / "unsupported" / "gpu"
     pub fn kind(&self) -> &'static str {
         match self {
             Error::Argument(_) => "argument",
             Error::Load(_) => "load",
             Error::Runtime(_) => "runtime",
             Error::Unsupported(_) => "unsupported",
+            Error::Gpu(_) => "gpu",
         }
     }
     fn from_code(code: i32) -> Error {
@@ -346,6 +356,7 @@ impl Error {
             sys::RVCN_ERR_ARG => Error::Argument(message),
             sys::RVCN_ERR_LOAD => Error::Load(message),
             sys::RVCN_ERR_UNSUPPORTED => Error::Unsupported(message),
+            sys::RVCN_ERR_GPU => Error::Gpu(message),
             _ => Error::Runtime(message),
         }
     }

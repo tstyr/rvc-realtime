@@ -15,6 +15,8 @@ links = "rvcn"
 # 実行時に読み込むので feature は無い。
 metal = []      # macOS のみ
 directml = []   # Windows のみ
+# GPU の喪失からの復帰を試すためのテスト用ビルド (環境変数 RVCN_TEST_DEVICE_LOSS など)。配布するビルドでは指定しない。
+test-hooks = ["directml"]
 
 [build-dependencies]
 cc = "1"

@@ -76,7 +76,7 @@
 | `protect` | float | — | 0.5 | 0〜0.5 | **即時** (`set_index`) | 無声フレームの保護 (0.5 = 無効)。index があり F0 ありのときだけ効く |
 | `f0_mode` | int | — | ROLLING | `RVCN_F0_ROLLING / FULL` | 作り直し | F0 推定の範囲 (rolling: 新しい部分だけ) |
 | `precision` | int | — | DEFAULT | `RVCN_PRECISION_DEFAULT / FP32 / FP16` | 作り直し | 精度 (バックエンドごとの意味は 12 節) |
-| `device` | int | — | −1 | | 作り直し | GPU の番号 (−1: 既定)。DirectML の既定は Windows の高パフォーマンス順、番号は DXGI の通常列挙順 |
+| `device` | int | — | −1 | | 作り直し | GPU の番号 (−1: 既定)。DirectML の既定は Windows の高パフォーマンス順、番号は DXGI の通常列挙順 (`rvcn_probe_gpus` で一覧を読める) |
 | `threads` | int | 本 | 4 | 1〜256 | 作り直し | CPU スレッド数 (CPU: 全段、Metal: RMVPE、他: 無視) |
 | `cpus` / `n_cpus` | int 配列 | — | なし | | 作り直し | スレッドごとの論理 CPU。`cpus[0]` は作成を呼んだスレッドに適用 |
 | `spin_us` | int | µs | −1 (既定) | | 作り直し | ワーカーが仕事の後に空回りして待つ時間 |
@@ -149,6 +149,7 @@
 | `rvcn_stream_resample_ms(s)` | `engine.resample_ms()` | 直近のチャンクの周波数変換 (入力側 + 出力側、ms) |
 | `rvcn_backend_name(id)` / `rvcn_backend_status(id, reason, n)` | `rvcn::backends()` / `backend_status()` | バックエンドがこの環境で使えるか (使えない理由つき) |
 | `rvcn_probe_model(path, &mi)` | `rvcn::probe_model(path)` | 声のモデルのレート / F0 の有無 / 話者数だけを読む |
+| `rvcn_probe_gpus(backend, list, n, &count)` | `rvcn::probe_gpus(backend)` | `device` の番号順の GPU の一覧 (名前、ベンダー、専用メモリ、使えるか、理由、自動の選択先、重複)。DirectML だけ。GPU ごとにデバイスを作って捨てるので 0.1 秒から数秒かかる |
 | `rvcn_probe_index(path, &ii)` | `rvcn::probe_index(path)` | index ファイルの検査 (ベクトルは読まない) |
 | `rvcn_abi_version()` | `rvcn::abi_version()` | 5 |
 | `rvcn_last_error(NULL)` | `rvcn::Error` | 直前に失敗した呼び出しのメッセージ (スレッドローカル) |
@@ -204,6 +205,7 @@ int rvcn_stream_process(rvcn_stream* s, const float* in, int32_t n_in,
 - **出力は入力の分け方によらない**。同じ音声を 1 サンプルずつ / 素数長 / チャンク長 / 数秒まとめて渡しても、出力の列は同じ
   (CPU バックエンドではビット一致)。
 - 失敗 (`RVCN_ERR_RUNTIME`、バックエンドの実行時エラー) のとき、変換中だったチャンクは失われる。続ける前に `reset` を呼ぶ。
+  `RVCN_ERR_GPU` のときは、ストリームを `destroy` して作り直す。
 
 ### 入力と出力の対応 (`input_end`)
 
@@ -311,9 +313,10 @@ F0 の履歴、クロスフェードの持ち越し、`rvcn_stream_position` の
 | コード | Rust | 例 |
 |---|---|---|
 | `RVCN_ERR_ARG` (−1) | `Error::Argument` | NULL、範囲外、0.01 の倍数でない秒数、範囲外のレート、`struct_size` の不一致 |
-| `RVCN_ERR_LOAD` (−2) | `Error::Load` | ファイルが無い / 未対応のモデル (v1 など) / 壊れた index / F0 ありで `rmvpe_path` なし / GPU の構築失敗 |
+| `RVCN_ERR_LOAD` (−2) | `Error::Load` | ファイルが無い / 未対応のモデル (v1 など) / 壊れた index / F0 ありで `rmvpe_path` なし / TensorRT・Metal の構築失敗 |
 | `RVCN_ERR_RUNTIME` (−3) | `Error::Runtime` | 変換中のバックエンドの失敗 (続ける前に `reset`) |
 | `RVCN_ERR_UNSUPPORTED` (−4) | `Error::Unsupported` | このビルド / この環境に無いバックエンド、GPU での話者変更 (作り直しが必要) |
+| `RVCN_ERR_GPU` (−5) | `Error::Gpu` | DirectML だけ: デバイスの喪失、GPU メモリの不足、無い `device`、D3D12 / DirectML が使えない。作成でも変換でも返る。ファイルや設定の誤りではない |
 
 `rvcn_stream_output_bound` だけは個数 (0 以上) を返し、引数が不正なら負のコード。
 

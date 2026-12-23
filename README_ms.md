@@ -34,7 +34,7 @@ Model yang dilatih dengan pengekstrak ciri lain, seperti HuBERT bahasa Jepun, ti
 
 | OS | Backend | Keperluan |
 |---|---|---|
-| Windows 10 / 11 (x64) | CPU, DirectML | AVX2. DirectML memerlukan GPU Direct3D 12 (mana-mana pengeluar) |
+| Windows 10 / 11 (x64) | CPU, DirectML | AVX2. DirectML memerlukan GPU Direct3D 12 (mana-mana pengeluar). Ia juga memerlukan aras ciri DirectML 5.1 (disahkan pada binaan Windows 26100 dan lebih baharu); dengan DirectML yang lebih lama, aplikasi berjalan pada CPU |
 | macOS 14 atau lebih baharu | Metal | Apple silicon |
 | Linux (x86-64) | CPU, TensorRT | AVX2, glibc 2.39 atau lebih baharu, ALSA. TensorRT memerlukan GPU dan pemacu NVIDIA |
 

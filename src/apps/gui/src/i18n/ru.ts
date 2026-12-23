@@ -203,6 +203,16 @@ export const ru: Dict = {
   overrunsLine: "Превышений: {n}",
   overrunsHelp: "блоки, обработка которых заняла больше длины фрагмента (в этих местах звук прерывался)",
   backendReason: "{name}: недоступен — {reason}",
+  gpuDevice: "GPU",
+  gpuAutomatic: "Автоматически",
+  gpuAutomaticNow: "Автоматически ({name})",
+  gpuMissing: "GPU {number} (не найден)",
+  gpuSearching: "Поиск GPU…",
+  cpuFallback:
+    "GPU нельзя использовать, поэтому преобразование выполняется на CPU. Ваши настройки не изменены.",
+  cpuFallbackAdvice:
+    "CPU работает медленнее. Если звук прерывается, увеличьте длину фрагмента. Если это повторяется, обновите драйвер видеокарты и перезагрузите компьютер.",
+  retryGpu: "Повторить с GPU",
   serverDevices: "Устройства компьютера с сервером",
   browserDevices: "Устройства этого браузера",
   netMonitor: "Монитор (этот браузер)",
