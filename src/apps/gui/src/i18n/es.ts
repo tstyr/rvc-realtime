@@ -140,6 +140,9 @@ export const es: Dict = {
   noiseGateThreshold: "Umbral de la puerta de ruido (dB)",
   noiseGateOpen: "abierta",
   noiseGateClosed: "cerrada",
+  loudnessFollow: "Seguir el volumen de entrada",
+  loudnessFollowHelp:
+    "El volumen de la voz convertida sigue el volumen de la entrada (1 − rms_mix_rate en RVC). 0 no cambia nada, 1 lo sigue por completo. Súbelo para conservar la voz baja y los finales de palabra. Cuanto más alto, más se notan también la respiración y el ruido de la sala.",
   monitorHelp:
     "Reproduce la voz convertida también en un segundo dispositivo (por ejemplo, tus auriculares), de forma independiente de la salida principal.",
   monitorOn: "Monitor: {name}",

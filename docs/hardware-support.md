@@ -6,6 +6,7 @@
 | Windows 11 x64、対応 CPU | CPU | 同じモデルでコア API の短時間変換を確認 |
 | Windows Server 2025 x64、GeForce GTX 1070 | ネイティブ DirectML | 合成 WAV の変換を index 有効・無効で確認。[計測](../benchmarks/gtx1070-smoke.md) |
 | Windows x64、その他の対応 NVIDIA GPU | ネイティブ DirectML | GTX 1070 と同じ経路。実機未検証 |
+| Windows x64、Intel などその他の GPU | ネイティブ DirectML | GTX 1070 と同じ経路。実機未検証 |
 | Linux x64 | CPU / TensorRT | 上流の経路。TensorRT の実機は未検証 |
 
 上流 x64 エンジンは AVX2、FMA、F16C を使います。DirectML には D3D12 対応 GPU とドライバ、GUI には WebView2 Runtime が必要です。重みの初期化方法は GPU ベンダーで変えています。理由と切り替え方は [ADR](adr/directml-initialization-memory.md) を参照してください。複数 GPU の環境ではアダプタ名と実際のバックエンドを記録します。

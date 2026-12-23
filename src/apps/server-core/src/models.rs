@@ -12,10 +12,11 @@
 //! ファイルの差し替えは「一時ファイルに書く → 検査 → rename」で行い、失敗時は何も残さない。
 use crate::{
     error::{ServerCoreError, ServerCoreResult},
-    settings::ModelSettings,
+    settings::{Ignored, ModelSettings, lenient},
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -76,6 +77,34 @@ pub struct ModelMeta {
     pub credit: Option<String>,
 }
 
+/// meta.json を読む。設定の使えない項目は既定値にして、モデルは一覧に残す。
+pub(crate) fn parse_meta(text: &str) -> serde_json::Result<(ModelMeta, Ignored)> {
+    let mut value: serde_json::Value = serde_json::from_str(text)?;
+    let mut keys = Vec::new();
+    let mut settings = None;
+    if let Some(object) = value.as_object_mut() {
+        keys = object.keys().cloned().collect();
+        settings = object.remove("settings");
+    }
+    let mut meta: ModelMeta = serde_json::from_value(value)?;
+    let mut ignored = Ignored::default();
+    let known = serde_json::to_value(&meta)?;
+    ignored.unknown = keys
+        .into_iter()
+        .filter(|k| known.get(k).is_none())
+        .collect();
+    if let Some(stored) = settings {
+        let speakers = Some(meta.n_speakers).filter(|&n| n > 0);
+        meta.settings = lenient(
+            &stored,
+            "settings",
+            |s: &ModelSettings| s.validate(speakers).is_ok(),
+            &mut ignored,
+        );
+    }
+    Ok((meta, ignored))
+}
+
 pub struct ModelStore {
     root: PathBuf,
     tmp: PathBuf,
@@ -83,6 +112,8 @@ pub struct ModelStore {
     lock: Mutex<()>,
     /// 一覧が変わるたびに増える (取り込み・編集・削除)。
     rev: std::sync::atomic::AtomicU64,
+    /// meta.json の使えない項目のうち、警告を出し済みのもの (一覧のたびに繰り返さない)。
+    warned: Mutex<HashSet<String>>,
 }
 
 pub fn valid_id(id: &str) -> bool {
@@ -188,6 +219,7 @@ impl ModelStore {
             tmp,
             lock: Mutex::new(()),
             rev: std::sync::atomic::AtomicU64::new(0),
+            warned: Mutex::new(HashSet::new()),
         })
     }
 
@@ -240,9 +272,22 @@ impl ModelStore {
         let path = self.dir(id)?.join("meta.json");
         let text = fs::read_to_string(&path)
             .map_err(|_| ServerCoreError::not_found(format!("model '{id}' does not exist")))?;
-        serde_json::from_str(&text).map_err(|e| {
+        let (meta, ignored) = parse_meta(&text).map_err(|e| {
             ServerCoreError::new("internal", format!("meta.json of '{id}' is broken: {e}"))
-        })
+        })?;
+        self.warn_once(id, "unknown keys ignored", ignored.unknown);
+        self.warn_once(id, "invalid values replaced by defaults", ignored.invalid);
+        Ok(meta)
+    }
+
+    fn warn_once(&self, id: &str, what: &str, mut keys: Vec<String>) {
+        {
+            let mut warned = self.warned.lock().unwrap();
+            keys.retain(|k| warned.insert(format!("{id}/{what}/{k}")));
+        }
+        if !keys.is_empty() {
+            crate::log_warn!("model", "meta.json of {id:?}: {what} keys={keys:?}");
+        }
     }
 
     fn put(&self, meta: &ModelMeta) -> ServerCoreResult<()> {
@@ -596,5 +641,42 @@ impl ModelStore {
             return fs::remove_file(&dir).map_err(|e| ServerCoreError::io("delete model", e));
         }
         fs::remove_dir_all(&dir).map_err(|e| ServerCoreError::io("delete model", e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_model_with_unusable_settings_is_still_listed() {
+        let data = std::env::temp_dir().join(format!("vc-meta-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        let store = ModelStore::open(&data).unwrap();
+        let dir = data.join("models/voice");
+        fs::create_dir_all(&dir).unwrap();
+        let meta = json!({
+            "id": "voice", "name": "Voice", "sample_rate": 40000, "has_f0": true,
+            "n_speakers": 2, "file_bytes": 100, "created_unix": 1, "added_later": 1,
+            "settings": {"pitch_shift": 3, "speaker_id": 2, "protect": "high", "added_later": 1},
+        });
+        fs::write(dir.join("meta.json"), meta.to_string()).unwrap();
+        let expected = ModelSettings {
+            pitch_shift: 3.0,
+            ..Default::default()
+        };
+        let list = store.list().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].settings, expected);
+        let (_, ignored) = parse_meta(&meta.to_string()).unwrap();
+        assert_eq!(ignored.unknown, ["added_later", "settings.added_later"]);
+        assert_eq!(ignored.invalid.len(), 2);
+        // 2 回目の一覧では警告の記録が増えない
+        let warned = store.warned.lock().unwrap().len();
+        assert_eq!(warned, 4);
+        store.list().unwrap();
+        assert_eq!(store.warned.lock().unwrap().len(), warned);
+        let _ = fs::remove_dir_all(&data);
     }
 }

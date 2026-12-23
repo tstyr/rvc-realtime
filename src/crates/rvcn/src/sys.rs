@@ -300,6 +300,7 @@ unsafe extern "C" {
     pub fn rvcn_stream_set_speaker_id(s: *mut rvcn_stream, speaker_id: i32) -> i32;
     pub fn rvcn_stream_get_times(s: *const rvcn_stream, t: *mut rvcn_times) -> i32;
     pub fn rvcn_stream_set_index(s: *mut rvcn_stream, index_ratio: f32, protect: f32) -> i32;
+    pub fn rvcn_stream_set_loudness_follow(s: *mut rvcn_stream, amount: f32) -> i32;
     pub fn rvcn_stream_index_ms(s: *const rvcn_stream) -> f64;
     pub fn rvcn_stream_resample_ms(s: *const rvcn_stream) -> f64;
     pub fn rvcn_probe_index(index_path: *const c_char, info: *mut rvcn_index_info) -> i32;

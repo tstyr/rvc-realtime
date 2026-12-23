@@ -24,13 +24,13 @@ use crate::{
     reset,
     ring::{self, Consumer, Producer},
     samples::{self, SampleProgress, SampleSpec, SampleState},
-    settings::{self, Effect, GlobalSettings, ModelSettings, SettingsView},
+    settings::{self, Effect, GlobalSettings, Ignored, ModelSettings, SettingsView, lenient},
     shared::{SharedModels, SharedOptions, SharedState, SharedStatus},
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -400,6 +400,73 @@ struct Persisted {
     model_order: Vec<String>,
     global: GlobalSettings,
     route: Route,
+}
+
+/// settings.json を読む。版が変わっても設定が残るように、使えない項目だけを既定値にする ([`lenient`])。
+/// JSON として読めないファイルは、次の保存で上書きする前に settings.json.bad へ複製する。
+fn load_persisted(data_dir: &Path) -> Persisted {
+    let path = data_dir.join("settings.json");
+    // ウイルス対策ソフトや同期ソフトが開いている間だけ読めないことがある。既定値で起動すると、次の保存で設定を失う
+    let mut read = std::fs::read(&path);
+    for _ in 0..10 {
+        if !matches!(&read, Err(e) if e.kind() != std::io::ErrorKind::NotFound) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        read = std::fs::read(&path);
+    }
+    let bytes = match read {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                log_warn!("settings", "cannot read settings.json error={e:?}");
+            }
+            return Persisted::default();
+        }
+    };
+    let Ok(serde_json::Value::Object(mut stored)) = serde_json::from_slice(&bytes) else {
+        match write_atomic(&data_dir.join("settings.json.bad"), &bytes) {
+            Ok(()) => log_warn!(
+                "settings",
+                "settings.json is not a JSON object; using defaults (copied to settings.json.bad)"
+            ),
+            Err(e) => log_warn!(
+                "settings",
+                "settings.json is not a JSON object; using defaults (cannot copy to settings.json.bad error={e:?})"
+            ),
+        }
+        return Persisted::default();
+    };
+    let mut ignored = Ignored::default();
+    let global = stored.remove("global").map(|v| {
+        lenient(
+            &v,
+            "global",
+            |g: &GlobalSettings| g.validate().is_ok(),
+            &mut ignored,
+        )
+    });
+    let route = stored
+        .remove("route")
+        .map(|v| lenient(&v, "route", |_: &Route| true, &mut ignored));
+    let mut persisted: Persisted = lenient(&stored.into(), "", |_| true, &mut ignored);
+    persisted.global = global.unwrap_or_default();
+    persisted.route = route.unwrap_or_default();
+    if !ignored.unknown.is_empty() {
+        log_warn!(
+            "settings",
+            "settings.json: unknown keys ignored keys={:?}",
+            ignored.unknown
+        );
+    }
+    if !ignored.invalid.is_empty() {
+        log_warn!(
+            "settings",
+            "settings.json: invalid values replaced by defaults keys={:?}",
+            ignored.invalid
+        );
+    }
+    persisted
 }
 
 /// まだ書いていない変更。保存スレッドがまとめて書く (スライダー操作などで書き込みが連発しないように間引く)。
@@ -948,30 +1015,15 @@ impl ServerCore {
         }
         let store = ModelStore::open(&opts.data_dir)?;
         // 前回の状態を復元する: 最後に選択したモデル (とその設定)、全体設定、経路。変換は自動では始めない。
-        let settings_file = opts.data_dir.join("settings.json");
-        let first_run = !settings_file.exists();
-        let persisted: Persisted = std::fs::read_to_string(settings_file)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
-        let mut global = persisted.global;
-        if global.validate().is_err() {
-            global = GlobalSettings::default();
-        }
+        let first_run = !opts.data_dir.join("settings.json").exists();
+        let persisted = load_persisted(&opts.data_dir);
+        let global = persisted.global;
         let selected = persisted.selected_model.and_then(|id| store.get(&id).ok());
         let model = selected.as_ref().map(|m| m.id.clone());
         let index_rev = selected
             .as_ref()
             .and_then(|m| m.has_index.then_some(m.index_rev));
-        let model_settings = selected
-            .map(|m| {
-                if m.settings.validate(Some(m.n_speakers)).is_ok() {
-                    m.settings
-                } else {
-                    ModelSettings::default()
-                }
-            })
-            .unwrap_or_default();
+        let model_settings = selected.map(|m| m.settings).unwrap_or_default();
         let model_order = persisted.model_order.clone();
         let route = persisted.route;
         let placeholder = crate::shared::SharedFileStatus {
@@ -2530,6 +2582,7 @@ struct Worker {
     applied_pitch: f32,
     applied_speaker: u32,
     applied_index: (f32, f32),
+    applied_loudness: f32,
     /// GPU が失敗したときの続け方と、それが当てはまる (開始の回, 設定どおりのエンジンの条件)、最後の失敗の内容。
     recovery: Recovery,
     recovery_for: Option<(u64, EngineKey)>,
@@ -2590,6 +2643,7 @@ impl Worker {
             applied_pitch: 0.0,
             applied_speaker: 0,
             applied_index: (0.0, 0.5),
+            applied_loudness: 0.0,
             recovery: Recovery::default(),
             recovery_for: None,
             gpu_error: String::new(),
@@ -3457,6 +3511,7 @@ impl Worker {
                         d.model_settings.index_ratio as f32,
                         d.model_settings.protect as f32,
                     );
+                    self.applied_loudness = 0.0; // 新しいエンジンは「合わせない」から始まる
                     self.rates = (info.in_sample_rate, info.out_sample_rate);
                     self.pass = None;
                     self.formant = None;
@@ -3543,6 +3598,10 @@ impl Worker {
             );
             if index != self.applied_index && engine.set_index(index.0, index.1).is_ok() {
                 self.applied_index = index;
+            }
+            let loudness = d.global.loudness_follow as f32;
+            if loudness != self.applied_loudness && engine.set_loudness_follow(loudness).is_ok() {
+                self.applied_loudness = loudness;
             }
         }
         self.shared.port.set_input_enabled(
@@ -4030,7 +4089,101 @@ fn processing_percentile(sorted: &[f64], percentile: usize) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::processing_percentile;
+    use super::{
+        GlobalSettings, InputKind, OutputKind, Persisted, Route, load_persisted,
+        processing_percentile,
+    };
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    fn data_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("vc-settings-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_valid_settings_file_is_restored_completely() {
+        let dir = data_dir("valid");
+        let saved = Persisted {
+            selected_model: Some("voice".into()),
+            model_order: vec!["voice".into(), "other".into()],
+            global: GlobalSettings {
+                threads: 2,
+                output_gain_db: -6.0,
+                gpu_device: Some(1),
+                cpu_affinity: vec![0, 2],
+                ..Default::default()
+            },
+            route: Route {
+                input: InputKind::Mic,
+                output: OutputKind::Speaker,
+                input_device: Some("mic".into()),
+                output_exclusive: true,
+                ..Default::default()
+            },
+        };
+        std::fs::write(
+            dir.join("settings.json"),
+            serde_json::to_vec_pretty(&saved).unwrap(),
+        )
+        .unwrap();
+        assert!(load_persisted(&dir) == saved);
+        assert!(!dir.join("settings.json.bad").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_unusable_key_does_not_reset_the_other_settings() {
+        let dir = data_dir("partial");
+        let text = json!({
+            "added_later": 1,
+            "selected_model": "voice",
+            "model_order": [1],
+            "global": {"threads": 2, "backend": "quantum", "added_later": true},
+            "route": {"input": "mic", "output": 3, "added_later": null},
+        });
+        std::fs::write(dir.join("settings.json"), text.to_string()).unwrap();
+        let got = load_persisted(&dir);
+        assert_eq!(got.selected_model.as_deref(), Some("voice"));
+        assert!(got.model_order.is_empty());
+        assert!(
+            got.global
+                == GlobalSettings {
+                    threads: 2,
+                    ..Default::default()
+                }
+        );
+        assert_eq!(
+            got.route,
+            Route {
+                input: InputKind::Mic,
+                ..Default::default()
+            }
+        );
+        assert!(!dir.join("settings.json.bad").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unreadable_settings_file_is_copied_aside() {
+        let dir = data_dir("broken");
+        let bad = dir.join("settings.json.bad");
+        // 無いファイルは黙って既定値
+        assert!(load_persisted(&dir) == Persisted::default());
+        assert!(!bad.exists());
+        for text in [&b"{ not json"[..], b"[1]", b"\xff\xfe"] {
+            std::fs::write(dir.join("settings.json"), text).unwrap();
+            assert!(load_persisted(&dir) == Persisted::default());
+            assert_eq!(std::fs::read(&bad).unwrap(), text);
+        }
+        // 複製できなくても読み込みは続く
+        std::fs::remove_file(&bad).unwrap();
+        std::fs::create_dir(&bad).unwrap();
+        assert!(load_persisted(&dir) == Persisted::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn processing_window_reports_order_statistics() {

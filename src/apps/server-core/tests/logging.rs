@@ -52,7 +52,7 @@ fn file_queue_secrets_panic_and_reopen() {
     log_info!(
         "test",
         "args --token tok-0123456789abcdef url=/ws/audio?token=tok-0123456789abcdef model={} home={}/x.pth",
-        data.join("models/a/model.pth").display(),
+        data.join("models").join("a").join("model.pth").display(),
         home
     );
     let text = read();

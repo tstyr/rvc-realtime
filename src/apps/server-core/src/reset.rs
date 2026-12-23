@@ -4,7 +4,7 @@
 //!
 //! | 区分            | 対象                                                                                   |
 //! |-----------------|----------------------------------------------------------------------------------------|
-//! | `settings`      | `settings.json` (全体設定、選択中のモデル、経路とデバイス)                              |
+//! | `settings`      | `settings.json` (全体設定、選択中のモデル、経路とデバイス) と `settings.json.bad`     |
 //! | `model_settings`| 各モデルの `meta.json` の `settings` を既定値に書き直す (何も消さない)                  |
 //! | `models`        | `models/<id>/` の `model.pth` / `model.index` / `icon` / `meta.json`、空になったフォルダ |
 //! | `cache`         | キャッシュ置き場の、命名規則に合うファイル (`cache.rs`) と `cache_index.json`           |
@@ -27,7 +27,7 @@
 //! 使用量 (`usage`) と初期化 (`reset`) は同じ列挙 (`plan`) を使うので、画面に出る件数・サイズと、実際に消えるものは一致する。
 use crate::{
     cache,
-    models::{ModelMeta, valid_id, write_atomic},
+    models::{parse_meta, valid_id, write_atomic},
     settings::ModelSettings,
 };
 use serde::{Deserialize, Serialize};
@@ -264,7 +264,11 @@ fn plan(layout: &Layout, target: Target) -> Plan {
         Target::Settings => {
             for n in names(root) {
                 // build_times.json: エンジンの構築時間の実績 (見込みの表示用)
-                if is_own(&n, "settings.json") || is_own(&n, "build_times.json") {
+                // settings.json.bad: 読めなかった設定の複製 (デバイス名などを含みうる)
+                if is_own(&n, "settings.json")
+                    || is_own(&n, "build_times.json")
+                    || n == "settings.json.bad"
+                {
                     p.files.extend(own_file(root, &n));
                 }
             }
@@ -304,8 +308,8 @@ fn plan(layout: &Layout, target: Target) -> Plan {
                     let meta = dir.join("meta.json");
                     let changed = fs::read_to_string(&meta)
                         .ok()
-                        .and_then(|t| serde_json::from_str::<ModelMeta>(&t).ok())
-                        .is_some_and(|m| m.settings != ModelSettings::default());
+                        .and_then(|t| parse_meta(&t).ok())
+                        .is_some_and(|(m, _)| m.settings != ModelSettings::default());
                     if changed {
                         p.items += 1;
                         p.metas.push(meta);
@@ -474,6 +478,7 @@ fn own_top_level(name: &str) -> bool {
         "models" | "cache" | "shared" | "runtime" | "tls" | "tmp" | "logs"
     ) || is_own(name, "settings.json")
         || is_own(name, "build_times.json")
+        || name == "settings.json.bad"
 }
 
 /// 区分ごとの使用量と、置き場。
@@ -546,8 +551,8 @@ pub fn reset(layout: &Layout, targets: &BTreeSet<Target>) -> ResetReport {
             let done = inside(meta, &base)
                 && fs::read_to_string(meta)
                     .ok()
-                    .and_then(|t| serde_json::from_str::<ModelMeta>(&t).ok())
-                    .is_some_and(|mut m| {
+                    .and_then(|t| parse_meta(&t).ok())
+                    .is_some_and(|(mut m, _)| {
                         m.settings = ModelSettings::default();
                         write_atomic(meta, &serde_json::to_vec_pretty(&m).unwrap()).is_ok()
                     });
@@ -583,6 +588,7 @@ pub fn reset(layout: &Layout, targets: &BTreeSet<Target>) -> ResetReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::ModelMeta;
 
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!(
@@ -813,6 +819,18 @@ mod tests {
         let again = reset(&Layout::new(&d), &parse_targets(&["all"]).unwrap());
         assert_eq!(again.freed_bytes, 0);
         assert!(again.done.iter().all(|t| t.files == 0 && t.items == 0));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_copy_of_an_unreadable_settings_file_is_reset_with_the_settings() {
+        let d = dir("bad-copy");
+        put(&d.join("settings.json.bad"), 4);
+        let layout = Layout::new(&d);
+        assert!(usage(&layout).other.is_empty());
+        let r = reset(&layout, &BTreeSet::from([Target::Settings]));
+        assert_eq!((r.done[0].files, r.done[0].bytes), (1, 4));
+        assert!(!d.join("settings.json.bad").exists());
         let _ = fs::remove_dir_all(&d);
     }
 

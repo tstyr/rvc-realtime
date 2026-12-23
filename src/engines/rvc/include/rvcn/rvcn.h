@@ -355,6 +355,9 @@ RVCN_API int rvcn_stream_set_pitch_shift(rvcn_stream* s, float semitones);
 RVCN_API int rvcn_stream_set_speaker_id(rvcn_stream* s, int32_t speaker_id);
 /* index_ratio (0..1) and protect (0..0.5) from the next chunk.  Without an index: accepted, no effect. */
 RVCN_API int rvcn_stream_set_index(rvcn_stream* s, float index_ratio, float protect);
+/* How much the loudness of the output follows that of the input, from the next chunk.  0 (default): not at all, the
+ * output is the one of the model.  1: completely.  (1 - rms_mix_rate of the official RVC.)  Kept by a reset. */
+RVCN_API int rvcn_stream_set_loudness_follow(rvcn_stream* s, float amount);
 /* Times of the last converted chunk (ms): hubert / f0 / synth as reported by the backend (0 for single-graph GPU
  * forms); total_ms = everything the stream did for that chunk (input conversion, model, SOLA, output conversion);
  * calls = chunks converted since creation. */

@@ -184,6 +184,7 @@ SOLA、index 検索) はコア API の中で行われ、設定項目の名前と
 | `monitor_gain_db` | 0 | −60〜24。モニタ出力の音量 (出力ゲインとは独立) | immediate |
 | `noise_gate` | false | ノイズゲート。入力 (入力ゲインの後) の 10 ms ごとの RMS が `noise_gate_db` 未満の区間を、保持 250 ms のあと 30 ms かけて 0 に絞ってから変換する。入力が「エンジンの遅延 + 文脈 + 1 チャンク」より長く閉じていたら出力も消す。素通しにも効く | immediate |
 | `noise_gate_db` | −50 | −100〜0 (dBFS、RMS)。メーターの `input_level_db` はピークなので、同じ音でも数 dB〜十数 dB 高く出る。`status.noise_gate_open` を見て決める | immediate |
+| `loudness_follow` | 0 | 0〜1。出力の音量を入力の音量に合わせる強さ (RVC 公式の `1 − rms_mix_rate`)。10 ms ごとに 40 ms 窓の RMS を比べ、ずれを補正する。増幅は +12 dB まで。0 は補正せず、モデルの出力のまま。0 より大きいと、入力が完全な無音 (ノイズゲートが閉じたときなど) の区間は出力も無音になる。振幅が 1 を超えた分は切り取られるので、歪むときは `output_gain_db` を下げる。素通しには効かない | immediate |
 | `max_backlog_sec` | 0.40 | 0.05〜10.00。入力の滞留がこれを超えたら古い入力を捨てる | immediate |
 | `passthrough` | false | 変換せず素通し | immediate |
 | `prevent_sleep` | true | 変換が動いている間 (開始〜停止)、システムのアイドルスリープを抑止する | immediate |
@@ -367,7 +368,7 @@ TensorRT ならキャッシュの有無) での前回の実績 (`<data-dir>/buil
 
 | 区分 | 消すもの / すること |
 |---|---|
-| `settings` | `settings.json` (全体設定、選択中のモデル、経路とデバイス)。メモリ上の設定も既定値に戻す |
+| `settings` | `settings.json` (全体設定、選択中のモデル、経路とデバイス) と、読めなかったときの複製 `settings.json.bad`。メモリ上の設定も既定値に戻す |
 | `model_settings` | 各モデルの `meta.json` の `settings` を既定値に書き直す (モデル・index・アイコン・名前は残す) |
 | `models` | `models/<id>/` の `model.pth` / `model.index` / `icon` / `meta.json` と、空になったフォルダ。選択も外れる |
 | `cache` | GPU キャッシュ (命名規則に合うファイルと索引。使用中のものも、止めてから消す) |

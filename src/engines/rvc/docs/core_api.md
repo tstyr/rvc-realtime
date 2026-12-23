@@ -144,6 +144,7 @@
 | `rvcn_stream_set_speaker_id(s, id)` | `engine.set_speaker_id(id)` | 即時 (CPU)。GPU は `RVCN_ERR_UNSUPPORTED` |
 | `rvcn_stream_set_index(s, index_ratio, protect)` | `engine.set_index(ratio, protect)` | 即時 |
 | `rvcn_stream_get_times(s, &t)` | `engine.times()` | 直近のチャンクの時間 (ms): hubert / f0 / synth / total、`calls` = 作成からのチャンク数 |
+| `rvcn_stream_set_loudness_follow(s, amount)` | `engine.set_loudness_follow(amount)` | 即時。出力の音量を入力に合わせる強さ (0〜1、既定 0 = 何もしない) |
 | `rvcn_stream_index_ms(s)` | `engine.index_ms()` | 直近のチャンクの index 検索 + 混合 (ms) |
 | `rvcn_stream_resample_ms(s)` | `engine.resample_ms()` | 直近のチャンクの周波数変換 (入力側 + 出力側、ms) |
 | `rvcn_backend_name(id)` / `rvcn_backend_status(id, reason, n)` | `rvcn::backends()` / `backend_status()` | バックエンドがこの環境で使えるか (使えない理由つき) |
@@ -343,8 +344,8 @@ F0 の履歴、クロスフェードの持ち越し、`rvcn_stream_position` の
 - `RVCN_ABI_VERSION` (= `rvcn_abi_version()`) は、既存の呼び出し側が**そのままでは動かなくなる**変更で 1 上げる。
   バインディングは起動時にこの値を照合し、違えば使わない (Rust の `Engine::new` は不一致をエラーにする)。
 - 構造体は先頭の `struct_size` (呼び出し側が `rvcn_stream_config_init` で受け取る) でも照合し、合わなければ `RVCN_ERR_ARG`。
-- 互換を保つ変更 (関数の追加、info 構造体の**末尾**への項目追加) では版を上げない方針。現在は、版が同じなら
-  ヘッダも同じ、という運用にしている。
+- 互換を保つ変更 (関数の追加、info 構造体の**末尾**への項目追加) では版を上げない。
+  版が同じでも、新しいヘッダには関数が増えていることがある (`rvcn_stream_set_loudness_follow` は版 5 の途中で追加)。
 - 共有ライブラリが公開するシンボルは `rvcn_*` だけ (`src/rvcn.map`、Windows は `RVCN_API`)。C++ の型は境界を渡らない。
 - 低レベル API (14 節) も同じ `RVCN_ABI_VERSION` に含まれる。
 
@@ -376,6 +377,7 @@ F0 の履歴、クロスフェードの持ち越し、`rvcn_stream_position` の
 | GPU バックエンド (Rust ラッパー経由) | 上に `RVCN_TEST_BACKEND=tensorrt\|directml\|metal` を足す (`directml` / `metal` は `--features` も)。TensorRT は `RVCN_BACKEND_DIR=<librvcn_trt.so のあるフォルダ>` も。プランの置き場は `RVCN_TEST_CACHE` |
 | TensorRT の HuBERT / RMVPE の使いまわし、プランのキャッシュ | 同上 (`tensorrt_reuses_hubert_and_rmvpe_between_streams`、`tensorrt_plan_cache_follows_the_file_content`) |
 | ストリームの作成の段ごとの時間 (TensorRT / DirectML) | 環境変数 `RVCN_BUILD_TRACE=1` で stderr に出る |
+| DirectML の初期化で重みを渡す経路の固定 (診断用) | 環境変数 `RVCN_DML_WEIGHTS=upload` または `copy` |
 
 ## 16. 最小の例
 

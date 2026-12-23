@@ -14,6 +14,24 @@ fn has(cmd: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Windows の canonicalize() は `\\?\C:\...` の形を返す。clang はこの形の -I に `/` を付け足したパスを開けないので、
+/// 普通のドライブパスと UNC パスに戻す。それ以外の形 (ボリューム GUID など) は変えない。
+fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
+    if !cfg!(windows) {
+        return path;
+    }
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path,
+    }
+}
+
 fn main() {
     for name in ["RVCN_LIB_DIR", "RVCN_ENGINE_DIR", "CXX"] {
         println!("cargo:rerun-if-env-changed={name}");
@@ -22,7 +40,7 @@ fn main() {
     let engine = env::var_os("RVCN_ENGINE_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| manifest.join("../../engines/rvc"));
-    let engine = engine.canonicalize().unwrap_or(engine);
+    let engine = without_verbatim_prefix(engine.canonicalize().unwrap_or(engine));
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let env_abi = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();

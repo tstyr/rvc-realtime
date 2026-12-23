@@ -369,6 +369,65 @@ fn errors() {
 }
 
 /// index: 混合率 0 は index なしとビット一致、混合率を上げると出力が変わり、動作中の切り替えは次のチャンクから効く。
+/// 音量の追従: 0 では 1 ビットも変わらず、1 では出力の強弱が入力に従う。次のチャンクから効き、reset でも残る。
+#[test]
+fn loudness_follow() {
+    let Some(a) = assets() else { return };
+    let cfg = config(&a, "test_voice_v2_40k");
+    // 一定の大きさの音。前半は大きく、後半は 26 dB 小さい
+    let mut input: Vec<f32> = (0..16_000 * 3)
+        .map(|i| 0.2 * (i as f32 * 0.05).sin())
+        .collect();
+    let half = input.len() / 2;
+    for v in &mut input[half..] {
+        *v *= 0.05;
+    }
+    let plain = {
+        let mut engine = Engine::new(&cfg).unwrap();
+        engine.process(&input).unwrap().to_vec()
+    };
+    // reset は乱数を巻き戻さないので、ビット単位の比較は新しいエンジンで行う
+    let mut engine = Engine::new(&cfg).unwrap();
+    engine.set_loudness_follow(0.0).unwrap();
+    assert!(engine.process(&input).unwrap() == plain);
+
+    engine.set_loudness_follow(1.0).unwrap();
+    engine.reset().unwrap();
+    let followed = engine.process(&input).unwrap().to_vec();
+    assert_eq!(followed.len(), plain.len());
+    assert!(followed.iter().all(|v| v.is_finite()));
+    let level = |x: &[f32]| 10.0 * (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).log10();
+    // 境目から離れた 0.8 秒ずつを比べる (出力は 40 kHz)
+    let rate = engine.info().out_sample_rate as usize;
+    let part = rate * 8 / 10;
+    let (loud, quiet) = (rate / 2, plain.len() - part);
+    let input_part = 16_000 * 8 / 10;
+    let fall_in =
+        level(&input[8_000..8_000 + input_part]) - level(&input[input.len() - input_part..]);
+    let fall_out = level(&followed[loud..loud + part]) - level(&followed[quiet..]);
+    assert!((fall_in - fall_out).abs() < 3.0, "{fall_in} {fall_out}");
+    // モデルだけではここまで従わない (従うなら、上の比較は補正を確かめたことにならない)
+    let fall_plain = level(&plain[loud..loud + part]) - level(&plain[quiet..]);
+    assert!((fall_in - fall_plain).abs() > 4.0, "{fall_in} {fall_plain}");
+    // 音量が落ちる時刻は、入力の境目 + エンジンの遅延 (10 ms ごとに見て、窓の幅の分のずれは許す)
+    let half_way = level(&followed[loud..loud + part]) - fall_in / 2.0;
+    let frame = rate / 100;
+    let fell = (rate..followed.len() - frame * 4)
+        .step_by(frame)
+        .find(|&at| level(&followed[at..at + frame * 4]) < half_way)
+        .unwrap() as f64
+        / rate as f64;
+    let expected = half as f64 / 16_000.0 + engine.info().latency_sec;
+    assert!((fell - expected).abs() < 0.04, "{fell} {expected}");
+
+    for bad in [-0.1, 1.1, f32::NAN] {
+        assert!(matches!(
+            engine.set_loudness_follow(bad),
+            Err(Error::Argument(_))
+        ));
+    }
+}
+
 #[test]
 fn index_search() {
     let Some(a) = assets() else { return };
