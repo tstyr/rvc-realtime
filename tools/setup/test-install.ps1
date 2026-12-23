@@ -31,7 +31,7 @@ function New-Package([string]$Version, [switch]$Wrap) {
     $name = "vcclient-$Version-windows-x86_64"
     $dir = Join-Path $work "in\$name"
     New-Item -ItemType Directory -Force -Path (Join-Path $dir 'web') | Out-Null
-    foreach ($file in 'vcclient-app.exe', 'vcclient-server.exe', 'WebView2Loader.dll', 'web\index.html', 'README.txt') {
+    foreach ($file in 'vcclient-app.exe', 'vcclient-server.exe', 'WebView2Loader.dll', 'web\index.html', 'README.txt', 'LICENSE.txt') {
         Set-Content -LiteralPath (Join-Path $dir $file) -Value $Version
     }
     $zip = Join-Path $work "$name.zip"
@@ -166,15 +166,77 @@ try {
     Assert-That '利用者のファイルが残る' (Test-Path -LiteralPath $mine)
     Remove-Item -LiteralPath $mine
 
+    Write-Host 'web の中の利用者のファイル'
+    $deep = Join-Path $app 'web\my-note.txt'
+    Set-Content -LiteralPath $deep -Value 'keep'
+    Assert-That '更新しない' ((Invoke-Installer @('-ZipPath', $v1)) -eq 1)
+    Assert-That '削除しない' ((Invoke-Installer @('-Uninstall')) -eq 1)
+    Assert-That 'ファイルと前の版が残る' ((Test-Path -LiteralPath $deep) -and (Get-Version) -eq '5.0.0')
+    Remove-Item -LiteralPath $deep
+
+    Write-Host '使用中のフォルダは、何も消さずに失敗する'
+    function Assert-Intact([string]$Name) {
+        Assert-That "${Name}: 全部残る" ((@(Get-ChildItem -LiteralPath $app -Recurse -File).Count -eq 7) -and (Get-Version) -eq '5.0.0')
+        Assert-That "${Name}: ショートカットも残る" (Test-Path -LiteralPath $shortcut)
+        Assert-That "${Name}: 一時フォルダが残らない" ((Get-LeftoverCount) -eq 0)
+    }
+    $lock = [System.IO.File]::Open((Join-Path $app 'vcclient-server.exe'), 'Open', 'Read', 'None')
+    try {
+        Assert-That 'ロックされたファイル: 削除は失敗する' ((Invoke-Installer @('-Uninstall')) -eq 1)
+        Assert-That 'ロックされたファイル: 更新は失敗する' ((Invoke-Installer @('-ZipPath', $v1)) -eq 1)
+    } finally {
+        $lock.Dispose()
+    }
+    Assert-Intact 'ロックされたファイル'
+    $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\PING.EXE') -ArgumentList '-n', '60', '127.0.0.1' -WorkingDirectory (Join-Path $app 'web') -WindowStyle Hidden -PassThru
+    try {
+        Assert-That '作業フォルダにしているプロセス: 削除は失敗する' ((Invoke-Installer @('-Uninstall')) -eq 1)
+        Assert-That '作業フォルダにしているプロセス: 更新は失敗する' ((Invoke-Installer @('-ZipPath', $v1)) -eq 1)
+    } finally {
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        $process.WaitForExit()
+    }
+    Assert-Intact '作業フォルダにしているプロセス'
+
+    Write-Host '入れ替えの失敗'
+    $v7 = New-Package '7.0.0'
+    Assert-That '失敗する' ((Invoke-Installer @('-ZipPath', $v7, '-TestFailure', 'Place')) -eq 1)
+    Assert-Intact '入れ替えの失敗'
+    Assert-That '戻せないときも失敗する' ((Invoke-Installer @('-ZipPath', $v7, '-TestFailure', 'Restore')) -eq 1)
+    $kept = @(Get-ChildItem -LiteralPath (Split-Path -Parent $app) -Directory | Where-Object { $_.Name -like '*.old-*' })
+    Assert-That '前の版が .old に残る' ($kept.Count -eq 1 -and (Get-Content -LiteralPath (Join-Path $kept[0].FullName 'vcclient-app.exe') -TotalCount 1) -eq '5.0.0')
+    Assert-That '.old の場所を示す' ($kept.Count -eq 1 -and $script:output.Contains($kept[0].Name))
+    if ($kept.Count -eq 1) { [System.IO.Directory]::Move($kept[0].FullName, $app) }
+
+    Write-Host 'ZIP の外へ書こうとする ZIP'
+    $slip = Join-Path $root 'slip.zip'
+    Copy-Item -LiteralPath $v7 -Destination $slip
+    $archive = [System.IO.Compression.ZipFile]::Open($slip, 'Update')
+    try {
+        $writer = New-Object System.IO.StreamWriter ($archive.CreateEntry('../escaped.txt').Open())
+        $writer.Write('x')
+        $writer.Dispose()
+    } finally {
+        $archive.Dispose()
+    }
+    Assert-That '失敗する' ((Invoke-Installer @('-ZipPath', $slip)) -eq 1)
+    Assert-That '外にファイルを作らない' (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $app) 'escaped.txt')))
+    Assert-That '前の版が残る' ((Get-Version) -eq '5.0.0')
+
     Write-Host '削除'
     Assert-That '終了コード 0' ((Invoke-Installer @('-Uninstall')) -eq 0)
     Assert-That 'プログラムが消える' (-not (Test-Path -LiteralPath $app))
     Assert-That 'ショートカットが消える' (-not (Test-Path -LiteralPath $shortcut))
     Assert-That 'データの場所を示す' ($script:output -match 'vcclient')
 
-    Write-Host '-NoShortcut'
-    Assert-That '終了コード 0' ((Invoke-Installer @('-ZipPath', $v1, '-NoShortcut')) -eq 0)
+    Write-Host '削除のあとの再インストール、空のフォルダ、-NoShortcut'
+    New-Item -ItemType Directory -Path $app | Out-Null
+    Assert-That '空のフォルダに入る' ((Invoke-Installer @('-ZipPath', $v1, '-NoShortcut')) -eq 0 -and (Get-Version) -eq '1.0.0')
     Assert-That 'ショートカットを作らない' (-not (Test-Path -LiteralPath $shortcut))
+    Remove-Item -LiteralPath (Join-Path $app 'installed-files.txt')
+    Assert-That '手で展開した形: 削除しない' ((Invoke-Installer @('-Uninstall')) -eq 1 -and (Get-Version) -eq '1.0.0')
+    Assert-That '手で展開した形: 更新はできる' ((Invoke-Installer @('-ZipPath', $v7)) -eq 0 -and (Get-Version) -eq '7.0.0')
+    Assert-That '更新のあとは削除できる' ((Invoke-Installer @('-Uninstall')) -eq 0 -and -not (Test-Path -LiteralPath $app))
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
 }

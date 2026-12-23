@@ -111,6 +111,7 @@ that folder.
 
 - The downloaded ZIP can be given as it is. With `-ZipPath` the SHA-256 is printed, not checked against anything.
 - Once a release is published, running it without arguments downloads the newest one, checks its SHA-256 and installs it.
+  The SHA-256 comes from the same release, so it catches a damaged download, not a compromised release.
 - Update the same way. If an update fails, the old version stays. Quit VCClient first.
 - `-InstallDir <folder>` changes the location and `-NoShortcut` skips the shortcut.
 - `-Uninstall` removes the program and the shortcut. Models and settings (`%APPDATA%\vcclient`) are kept.
@@ -250,6 +251,7 @@ The downloads are built with the scripts in `tools/package/`. The output goes to
 |---|---|---|
 | Linux (x86-64) | `tools/package/package_linux.sh` | Linux |
 | Windows (x64) | `tools/package/package_windows.sh` | Linux (cross-build with llvm-mingw) |
+| Windows (x64) | `tools/package/build_windows.ps1` | Windows ([steps](docs/development.md), in Japanese) |
 | macOS (Apple silicon) | `tools/package/package_macos.sh` | Mac |
 
 The tools each script needs are listed at the top of the script.

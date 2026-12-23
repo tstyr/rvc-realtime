@@ -5,6 +5,8 @@
 .DESCRIPTION
   引数なしでは、tstyr/rvc-realtime の公開されている最新リリースから Windows x64 の ZIP を取得し、
   SHA-256 を照合してから %LOCALAPPDATA%\Programs\rvc-realtime に入れます。
+  照合する SHA-256 は同じリリースにある値なので、ダウンロードの破損は分かりますが、リリース自体が
+  改ざんされた場合は分かりません。
   モデルと設定 (%APPDATA%\vcclient) には触れません。
 
 .PARAMETER ZipPath
@@ -24,6 +26,9 @@
 
 .PARAMETER ShortcutDir
   試験用。ショートカットを置くフォルダ。
+
+.PARAMETER TestFailure
+  試験用。更新の入れ替え (Place) や、前の版に戻す操作 (Restore) を失敗させます。
 #>
 [CmdletBinding()]
 param(
@@ -32,7 +37,9 @@ param(
     [switch]$NoShortcut,
     [switch]$Uninstall,
     [string]$ReleaseJson,
-    [string]$ShortcutDir
+    [string]$ShortcutDir,
+    [ValidateSet('', 'Place', 'Restore')]
+    [string]$TestFailure = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,9 +51,10 @@ $ActionsPage = "https://github.com/$Repository/actions/workflows/build.yml"
 $WebView2Page = 'https://developer.microsoft.com/microsoft-edge/webview2/'
 $ShortcutName = 'rvc-realtime.lnk'
 $ManifestName = 'installed-files.txt'
-# 配布物の直下にある名前。これ (と前回の installed-files.txt) に無いものがあるフォルダは、消さない
-$PackageNames = @('vcclient-app.exe', 'vcclient-server.exe', 'WebView2Loader.dll', 'web',
-    'LICENSE.txt', 'THIRD-PARTY-LICENSES.txt', 'README.txt', $ManifestName)
+# installed-files.txt が無いフォルダ (ZIP を手で展開したもの) にあってよいファイル。相対パスの正規表現
+$PackagePatterns = @('^(vcclient-app\.exe|vcclient-server\.exe|WebView2Loader\.dll)$',
+    '^(LICENSE|THIRD-PARTY-LICENSES|README)\.txt$',
+    '^web\\(index\.html|licenses\.json)$', '^web\\assets\\[^\\]+\.(js|css)$')
 
 # 利用者に見せて終わる失敗
 function Stop-Setup([string]$Message) {
@@ -66,7 +74,12 @@ function Test-Environment {
         Add-Type -Namespace RvcSetup -Name Kernel32 -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool IsProcessorFeaturePresent(uint feature);'
     }
     if (-not [RvcSetup.Kernel32]::IsProcessorFeaturePresent(40)) {
-        Stop-Setup 'この CPU は AVX2 に対応していないため、動きません。AVX2 に対応した CPU (おおむね 2013 年以降の Intel Core、AMD Ryzen) の PC で使ってください。仮想マシンの場合は、CPU の機能が隠されていないか設定を確認してください。'
+        # この問い合わせ (PF_AVX2) に答えるのは Windows 10 2004 (19041) から。古い版では判定できない
+        if ([Environment]::OSVersion.Version.Build -lt 19041) {
+            Write-Warning 'この版の Windows では、CPU が AVX2 に対応しているかを確認できません。対応していない場合は、起動時に表示されます。'
+        } else {
+            Stop-Setup 'この CPU は AVX2 に対応していないため、動きません。AVX2 に対応した CPU (おおむね 2013 年以降の Intel Core、AMD Ryzen) の PC で使ってください。仮想マシンの場合は、CPU の機能が隠されていないか設定を確認してください。'
+        }
     }
     if (-not (Test-WebView2)) {
         Write-Warning "WebView2 ランタイムが見つかりません。ウィンドウの表示に必要です。次の Microsoft のページから「Evergreen」版を取得してインストールしてください: $WebView2Page"
@@ -196,20 +209,65 @@ function Set-ZoneMark([string]$Dir, [string]$Zone) {
     if (-not $Zone) { return }
     foreach ($file in Get-ChildItem -LiteralPath $Dir -Recurse -File -Force) {
         if ('.exe', '.dll' -contains $file.Extension) {
-            Set-Content -LiteralPath $file.FullName -Stream Zone.Identifier -Value $Zone
+            try {
+                Set-Content -LiteralPath $file.FullName -Stream Zone.Identifier -Value $Zone
+            } catch {
+                # exFAT や FAT32 は、この印を保存できない
+                Write-Warning "このドライブには「インターネットから取得した」印を保存できないため、SmartScreen の確認が出ないことがあります。入手元を確かめてから起動してください。($($_.Exception.Message))"
+                return
+            }
         }
     }
 }
 
 function Assert-NotRunning([string]$Dir) {
     $prefix = $Dir + '\'
-    $running = @(Get-CimInstance Win32_Process | Where-Object {
+    $processes = @(Get-CimInstance Win32_Process)
+    $running = @($processes | Where-Object {
             $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
         })
     if ($running.Count -gt 0) {
         $names = ($running | ForEach-Object { "$($_.Name) (PID $($_.ProcessId))" }) -join ', '
         Stop-Setup "このフォルダのプログラムが動いています: $names`nVCClient のウィンドウを閉じ、サーバを終了してから、もう一度実行してください。"
     }
+    # 管理者として起動したプロセスなどは、場所が分からない。同じ名前なら、このフォルダのものかもしれない
+    $unknown = @($processes | Where-Object {
+            -not $_.ExecutablePath -and ('vcclient-app.exe', 'vcclient-server.exe' -contains $_.Name)
+        })
+    if ($unknown.Count -gt 0) {
+        $names = ($unknown | ForEach-Object { "$($_.Name) (PID $($_.ProcessId))" }) -join ', '
+        Stop-Setup "VCClient のプロセスが動いていますが、どのフォルダのものか確認できません (管理者として起動した可能性があります): $names`nそのプロセスを終了してから、もう一度実行してください。"
+    }
+}
+
+# このプログラムが入れたものではないファイルとフォルダ (相対パス)。下の階層まで調べる
+function Get-ForeignItems([string]$Dir) {
+    $manifest = Join-Path $Dir $ManifestName
+    $listed = $null
+    if (Test-Path -LiteralPath $manifest) { $listed = @(Get-Content -LiteralPath $manifest -Encoding UTF8) }
+    foreach ($item in Get-ChildItem -LiteralPath $Dir -Recurse -Force) {
+        $relative = $item.FullName.Substring($Dir.Length + 1)
+        if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            $relative
+        } elseif ($item.PSIsContainer) {
+            if ($null -ne $listed) {
+                $prefix = $relative + '\'
+                if (-not ($listed | Where-Object { $_.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })) { $relative }
+            } elseif ('web', 'web\assets' -notcontains $relative) {
+                $relative
+            }
+        } elseif ($null -ne $listed) {
+            if ($relative -ne $ManifestName -and $listed -notcontains $relative) { $relative }
+        } elseif (-not ($PackagePatterns | Where-Object { $relative -match $_ })) {
+            $relative
+        }
+    }
+}
+
+function Test-EmptyFolder([string]$Dir) {
+    $item = Get-Item -LiteralPath $Dir -Force
+    return $item.PSIsContainer -and -not ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -and
+        -not (Get-ChildItem -LiteralPath $Dir -Force | Select-Object -First 1)
 }
 
 # 消したり置き換えたりしてよいのは、このプログラムだけが入っているフォルダ
@@ -222,12 +280,9 @@ function Assert-OurFolder([string]$Dir) {
     if (-not (Test-Path -LiteralPath (Join-Path $Dir 'vcclient-app.exe') -PathType Leaf)) {
         Stop-Setup "このフォルダには vcclient-app.exe がないため、変更しません: $Dir"
     }
-    $known = $PackageNames
-    $manifest = Join-Path $Dir $ManifestName
-    if (Test-Path -LiteralPath $manifest) { $known += Get-Content -LiteralPath $manifest -Encoding UTF8 }
-    $other = @(Get-ChildItem -LiteralPath $Dir -Force | Where-Object { $known -notcontains $_.Name })
+    $other = @(Get-ForeignItems $Dir)
     if ($other.Count -gt 0) {
-        $names = ($other | Select-Object -First 10 | ForEach-Object { $_.Name }) -join ', '
+        $names = ($other | Select-Object -First 10) -join ', '
         Stop-Setup "このフォルダには VCClient のものではないファイルがあるため、変更しません: $Dir`n  $names`n必要なファイルをほかの場所へ移してから、もう一度実行してください。"
     }
 }
@@ -265,13 +320,14 @@ function Remove-Leftover([string]$Path) {
     try {
         Remove-Item -LiteralPath $Path -Recurse -Force
     } catch {
-        Write-Warning "一時フォルダを削除できませんでした。あとで削除してください: $Path"
+        Write-Warning "次のフォルダを削除しきれませんでした。あとで削除してください: $Path"
     }
 }
 
 function Install-Package([string]$Dir) {
     Test-Environment
-    if (Test-Path -LiteralPath $Dir) {
+    $empty = (Test-Path -LiteralPath $Dir) -and (Test-EmptyFolder $Dir)
+    if ((Test-Path -LiteralPath $Dir) -and -not $empty) {
         Assert-OurFolder $Dir
         Assert-NotRunning $Dir
     }
@@ -289,32 +345,51 @@ function Install-Package([string]$Dir) {
             $zip = Get-FullPath $ZipPath
             if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { Stop-Setup "ZIP が見つかりません: $zip" }
             Write-Host "$zip の SHA-256: $((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash)"
-            $zone = Get-Content -LiteralPath $zip -Stream Zone.Identifier -ErrorAction SilentlyContinue
-            $zone = $zone -join "`r`n"
+            $zone = ''
+            try {
+                $zone = (Get-Content -LiteralPath $zip -Stream Zone.Identifier -ErrorAction Stop) -join "`r`n"
+            } catch {
+                # 印が無いか、代替ストリームの無いドライブ
+                Write-Verbose $_.Exception.Message
+            }
         } else {
             $zip = Get-ReleaseZip $work
             $zone = "[ZoneTransfer]`r`nZoneId=3"
         }
         $root = Expand-Package $zip $staging $work
         Set-ZoneMark $root $zone
-        $names = Get-ChildItem -LiteralPath $root -Force | ForEach-Object { $_.Name }
+        $names = Get-ChildItem -LiteralPath $root -Recurse -File -Force |
+            ForEach-Object { $_.FullName.Substring($root.Length + 1) }
         Set-Content -LiteralPath (Join-Path $root $ManifestName) -Value $names -Encoding UTF8
 
         # 新しいフォルダができてから入れ替える。途中で失敗したら、前の版を元に戻す
-        $updating = Test-Path -LiteralPath $Dir
+        $updating = (Test-Path -LiteralPath $Dir) -and -not (Test-EmptyFolder $Dir)
         if ($updating) {
+            Assert-OurFolder $Dir
             Assert-NotRunning $Dir
             try {
                 [System.IO.Directory]::Move($Dir, $old)
             } catch {
-                Stop-Setup "前の版のフォルダを移動できません。フォルダを開いているプログラムを閉じてから、もう一度実行してください。前の版はそのままです。($($_.Exception.Message))"
+                Stop-Setup "前の版のフォルダを移動できません。フォルダを開いているプログラム (ターミナルを含む) を閉じてから、もう一度実行してください。前の版はそのままです。($($_.Exception.Message))"
             }
+        } elseif (Test-Path -LiteralPath $Dir) {
+            [System.IO.Directory]::Delete($Dir)
         }
         try {
+            if ($TestFailure) { throw '試験用の失敗' }
             [System.IO.Directory]::Move($root, $Dir)
         } catch {
-            if ($updating) { [System.IO.Directory]::Move($old, $Dir) }
-            Stop-Setup "新しい版を配置できませんでした。前の版はそのままです。($($_.Exception.Message))"
+            $reason = $_.Exception.Message
+            if ($updating) {
+                try {
+                    if ($TestFailure -eq 'Restore') { throw '試験用の失敗' }
+                    [System.IO.Directory]::Move($old, $Dir)
+                } catch {
+                    Stop-Setup "新しい版を配置できず、前の版も元に戻せませんでした。前の版は次のフォルダに残っています。名前を $Dir に変えると元に戻ります。`n  $old`n($reason / $($_.Exception.Message))"
+                }
+                Stop-Setup "新しい版を配置できませんでした。前の版はそのままです。($reason)"
+            }
+            Stop-Setup "新しい版を配置できませんでした。($reason)"
         }
         $swapped = $true
     } finally {
@@ -334,14 +409,27 @@ function Install-Package([string]$Dir) {
     Write-Host 'コード署名がないため、最初の起動で SmartScreen の警告が出ることがあります (「詳細情報」→「実行」)。'
 }
 
+# 先にフォルダごと名前を変えてから消す。使用中なら名前を変えられず、何も消えないまま終わる
 function Uninstall-Package([string]$Dir) {
-    if (Test-Path -LiteralPath $Dir) {
-        Assert-OurFolder $Dir
-        Assert-NotRunning $Dir
-        Remove-Item -LiteralPath $Dir -Recurse -Force
-        Write-Host "プログラムを削除しました: $Dir"
-    } else {
+    if (-not (Test-Path -LiteralPath $Dir)) {
         Write-Host "インストールされていません: $Dir"
+    } elseif (Test-EmptyFolder $Dir) {
+        [System.IO.Directory]::Delete($Dir)
+        Write-Host "空のフォルダを削除しました: $Dir"
+    } else {
+        Assert-OurFolder $Dir
+        if (-not (Test-Path -LiteralPath (Join-Path $Dir $ManifestName))) {
+            Stop-Setup "このフォルダには $ManifestName がありません (ZIP を手で展開したフォルダです)。このスクリプトでは削除しません。VCClient を終了してから、フォルダを手で削除してください: $Dir"
+        }
+        Assert-NotRunning $Dir
+        $old = "$Dir.old-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
+        try {
+            [System.IO.Directory]::Move($Dir, $old)
+        } catch {
+            Stop-Setup "フォルダを使っているプログラム (VCClient、このフォルダを開いているターミナルなど) があるため、削除できません。何も削除していません。閉じてから、もう一度実行してください。($($_.Exception.Message))"
+        }
+        Remove-Leftover $old
+        Write-Host "プログラムを削除しました: $Dir"
     }
     Remove-Shortcut $Dir
     Write-Host "モデル、設定、ログは残っています: $env:APPDATA\vcclient (不要ならフォルダを手で削除してください)"
