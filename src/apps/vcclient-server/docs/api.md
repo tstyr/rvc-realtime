@@ -357,7 +357,7 @@ TensorRT ならキャッシュの有無) での前回の実績 (`<data-dir>/buil
 
 | 区分 | 消すもの / すること |
 |---|---|
-| `settings` | `settings.json` (全体設定、選択中のモデル、経路とデバイス)。メモリ上の設定も既定値に戻す |
+| `settings` | `settings.json` (全体設定、選択中のモデル、経路とデバイス) と、読めなかったときの複製 `settings.json.bad`。メモリ上の設定も既定値に戻す |
 | `model_settings` | 各モデルの `meta.json` の `settings` を既定値に書き直す (モデル・index・アイコン・名前は残す) |
 | `models` | `models/<id>/` の `model.pth` / `model.index` / `icon` / `meta.json` と、空になったフォルダ。選択も外れる |
 | `cache` | GPU キャッシュ (命名規則に合うファイルと索引。使用中のものも、止めてから消す) |
