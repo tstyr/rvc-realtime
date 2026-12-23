@@ -126,6 +126,27 @@ fn start_server() -> Result<(), String> {
 /// 開いたウィンドウ (サーバが終わったときに閉じるため)。
 static WINDOW: OnceLock<tauri::AppHandle> = OnceLock::new();
 
+/// Windows: ウィンドウができる前の panic (WebView2 の初期化や setup の失敗) はコンソールが無く見えないので、
+/// メッセージの窓で知らせて終わる。ウィンドウができたあとの panic は、今までどおりに扱う。
+#[cfg(windows)]
+fn report_window_panics() {
+    let main_thread = std::thread::current().id();
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        previous(info);
+        if WINDOW.get().is_none() && std::thread::current().id() == main_thread {
+            let payload = info.payload();
+            let text = payload
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_default();
+            launcher::report(&launcher::Failure::Window(text));
+            std::process::exit(1);
+        }
+    }));
+}
+
 fn main() {
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     let endpoint = env("VCCLIENT_SERVER_URL").map(|url| Endpoint {
@@ -180,6 +201,8 @@ fn main() {
         });
     }
 
+    #[cfg(windows)]
+    report_window_panics();
     let run = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(endpoint.clone().unwrap_or(Endpoint {

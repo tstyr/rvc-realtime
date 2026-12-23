@@ -5,11 +5,16 @@
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 /// サーバがウィンドウを開いたことを知らせるファイル (起動した側が場所を決め、ウィンドウのプロセスが作る)。
 pub const READY_FILE_ENV: &str = "VCCLIENT_READY_FILE";
 const STDERR_CHARS: usize = 600;
+const STDERR_PREFIX: &str = "vcclient-server-stderr-";
+const STDERR_SUFFIX: &str = ".log";
+/// これより古い、前の起動の標準エラー出力のファイルは消す。
+const STDERR_KEEP: Duration = Duration::from_secs(24 * 60 * 60);
 const WEBVIEW2_URL: &str = "https://developer.microsoft.com/microsoft-edge/webview2/";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -85,10 +90,45 @@ pub fn redact(text: &str, profile: &str) -> String {
     result
 }
 
+/// サーバの標準エラー出力を受けるファイルの名前。起動ごとに別にする。
+pub fn stderr_file_name(pid: u32) -> String {
+    format!("{STDERR_PREFIX}{pid}{STDERR_SUFFIX}")
+}
+
+/// `stderr_file_name` が作る名前か (消してよいのはこの形だけ)。
+pub fn is_stderr_file_name(name: &str) -> bool {
+    name.strip_prefix(STDERR_PREFIX)
+        .and_then(|rest| rest.strip_suffix(STDERR_SUFFIX))
+        .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// 前の起動の標準エラー出力のファイルのうち、古いものを消す。
+pub fn remove_old_stderr_files(folder: &Path, now: std::time::SystemTime) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_str().is_some_and(is_stderr_file_name) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|at| now.duration_since(at).ok())
+            .is_some_and(|age| age > STDERR_KEEP);
+        if old {
+            // 使用中などで消せなくても、次の起動でまた試す
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// 標準エラー出力の終わりの部分 (最大 600 文字)。先に利用者のフォルダを置き換える (途中で切れると置き換えられない)。
 /// 引数の誤りのときは後ろに使い方の全文が続くので、そこは落として理由を残す。
 pub fn stderr_tail(stderr: &str, profile: &str) -> String {
-    let text = stderr.replace("\r\n", "\n");
+    // NUL があると、メッセージの窓がそこで切れる
+    let text = stderr.replace("\r\n", "\n").replace('\0', "");
     let text = match text.find("\n\nvcclient-server: ") {
         Some(usage) => &text[..usage],
         None => &text,
@@ -211,7 +251,7 @@ mod windows {
     use std::{
         os::windows::process::CommandExt,
         process::{Command, Stdio},
-        time::{Duration, Instant},
+        time::{Instant, SystemTime},
     };
 
     /// サーバがウィンドウを開くまで待つ時間。
@@ -282,9 +322,18 @@ mod windows {
         let temp = std::env::temp_dir();
         let ready = temp.join(format!("vcclient-ready-{}", std::process::id()));
         let _ = std::fs::remove_file(&ready);
+        // 知らせのファイルを作れない TEMP では、動いているサーバを時間切れで止めてはいけない
+        let can_signal =
+            std::fs::File::create_new(&ready).is_ok() && std::fs::remove_file(&ready).is_ok();
         // 標準エラー出力はファイルに受ける。パイプにすると、このプロセスが終わったあとのサーバの出力が失敗する
-        let errors = temp.join("vcclient-server-stderr.log");
-        let stderr = std::fs::File::create(&errors).map_or_else(|_| Stdio::null(), Stdio::from);
+        // サーバは終わるまで書き続けるので、起動ごとに別のファイルにして、古いものを消す
+        remove_old_stderr_files(&temp, SystemTime::now());
+        let errors = temp.join(stderr_file_name(std::process::id()));
+        // 作れなかったときは読まない (前の起動の内容を見せないように)
+        let (stderr, errors) = match std::fs::File::create(&errors) {
+            Ok(file) => (Stdio::from(file), Some(errors)),
+            Err(_) => (Stdio::null(), None),
+        };
         let mut child = Command::new(&server)
             .arg("--gui")
             .arg("--gui-app")
@@ -305,13 +354,19 @@ mod windows {
             match child.try_wait() {
                 Ok(Some(status)) if status.success() => break Ok(()),
                 Ok(Some(status)) => {
-                    let bytes = std::fs::read(&errors).unwrap_or_default();
+                    let bytes = errors
+                        .as_ref()
+                        .and_then(|path| std::fs::read(path).ok())
+                        .unwrap_or_default();
                     break Err(Failure::ServerExited(
                         status.to_string(),
                         String::from_utf8_lossy(&bytes).into_owned(),
                     ));
                 }
                 _ if started.elapsed() > READY_TIMEOUT => {
+                    if !can_signal {
+                        break Ok(());
+                    }
                     let _ = child.kill();
                     let _ = child.wait();
                     break Err(Failure::NotAnswering(READY_TIMEOUT.as_secs()));
@@ -369,6 +424,39 @@ mod tests {
     fn drops_the_usage_text_after_an_argument_error() {
         let stderr = "不明なオプション: --x\n\nvcclient-server: 説明\n使い方: ...";
         assert_eq!(stderr_tail(stderr, PROFILE), "不明なオプション: --x");
+    }
+
+    #[test]
+    fn removes_nul_characters_that_would_cut_the_message() {
+        assert_eq!(
+            stderr_tail("\0\0起動\0できません\n", PROFILE),
+            "起動できません"
+        );
+    }
+
+    #[test]
+    fn deletes_only_day_old_stderr_files_of_this_program() {
+        let folder =
+            std::env::temp_dir().join(format!("vcclient-stderr-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let ours = folder.join(stderr_file_name(123));
+        let others = [
+            "vcclient-server-stderr-.log",
+            "vcclient-server-stderr-12a.log",
+            "vcclient-server-stderr-1.log.bak",
+            "other.log",
+        ]
+        .map(|name| folder.join(name));
+        for file in others.iter().chain([&ours]) {
+            std::fs::write(file, "x").unwrap();
+        }
+        let now = std::time::SystemTime::now();
+        remove_old_stderr_files(&folder, now);
+        assert!(ours.exists());
+        remove_old_stderr_files(&folder, now + STDERR_KEEP + Duration::from_secs(60));
+        assert!(!ours.exists());
+        assert!(others.iter().all(|file| file.exists()));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
