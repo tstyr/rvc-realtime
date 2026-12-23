@@ -236,7 +236,15 @@ try {
     Remove-Item -LiteralPath (Join-Path $app 'installed-files.txt')
     Assert-That '手で展開した形: 削除しない' ((Invoke-Installer @('-Uninstall')) -eq 1 -and (Get-Version) -eq '1.0.0')
     Assert-That '手で展開した形: 更新はできる' ((Invoke-Installer @('-ZipPath', $v7)) -eq 0 -and (Get-Version) -eq '7.0.0')
-    Assert-That '更新のあとは削除できる' ((Invoke-Installer @('-Uninstall')) -eq 0 -and -not (Test-Path -LiteralPath $app))
+    foreach ($version in $v1, $null) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $app 'web\assets') | Out-Null
+        Set-Content -LiteralPath (Join-Path $app 'web\assets\index-newer.js') -Value 'x'
+        if ($version) {
+            Assert-That '新しい ZIP を上から展開した形: 更新できる' ((Invoke-Installer @('-ZipPath', $version)) -eq 0 -and (Get-Version) -eq '1.0.0')
+        } else {
+            Assert-That '新しい ZIP を上から展開した形: 削除できる' ((Invoke-Installer @('-Uninstall')) -eq 0 -and -not (Test-Path -LiteralPath $app))
+        }
+    }
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
 }

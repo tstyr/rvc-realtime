@@ -51,7 +51,8 @@ $ActionsPage = "https://github.com/$Repository/actions/workflows/build.yml"
 $WebView2Page = 'https://developer.microsoft.com/microsoft-edge/webview2/'
 $ShortcutName = 'rvc-realtime.lnk'
 $ManifestName = 'installed-files.txt'
-# installed-files.txt が無いフォルダ (ZIP を手で展開したもの) にあってよいファイル。相対パスの正規表現
+# 配布物のファイルの形 (相対パスの正規表現)。installed-files.txt に無くてもあってよい。ZIP を手で展開したフォルダと、
+# 入れたあとに新しい ZIP を上から展開したフォルダのため (web\assets のファイル名は版ごとに変わる)
 $PackagePatterns = @('^(vcclient-app\.exe|vcclient-server\.exe|WebView2Loader\.dll)$',
     '^(LICENSE|THIRD-PARTY-LICENSES|README)\.txt$',
     '^web\\(index\.html|licenses\.json)$', '^web\\assets\\[^\\]+\.(js|css)$')
@@ -243,22 +244,17 @@ function Assert-NotRunning([string]$Dir) {
 # このプログラムが入れたものではないファイルとフォルダ (相対パス)。下の階層まで調べる
 function Get-ForeignItems([string]$Dir) {
     $manifest = Join-Path $Dir $ManifestName
-    $listed = $null
-    if (Test-Path -LiteralPath $manifest) { $listed = @(Get-Content -LiteralPath $manifest -Encoding UTF8) }
+    $listed = @($ManifestName)
+    if (Test-Path -LiteralPath $manifest) { $listed += @(Get-Content -LiteralPath $manifest -Encoding UTF8) }
     foreach ($item in Get-ChildItem -LiteralPath $Dir -Recurse -Force) {
         $relative = $item.FullName.Substring($Dir.Length + 1)
         if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
             $relative
         } elseif ($item.PSIsContainer) {
-            if ($null -ne $listed) {
-                $prefix = $relative + '\'
-                if (-not ($listed | Where-Object { $_.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })) { $relative }
-            } elseif ('web', 'web\assets' -notcontains $relative) {
-                $relative
-            }
-        } elseif ($null -ne $listed) {
-            if ($relative -ne $ManifestName -and $listed -notcontains $relative) { $relative }
-        } elseif (-not ($PackagePatterns | Where-Object { $relative -match $_ })) {
+            $prefix = $relative + '\'
+            if ('web', 'web\assets' -notcontains $relative -and
+                -not ($listed | Where-Object { $_.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })) { $relative }
+        } elseif ($listed -notcontains $relative -and -not ($PackagePatterns | Where-Object { $relative -match $_ })) {
             $relative
         }
     }
