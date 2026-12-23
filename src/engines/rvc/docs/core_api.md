@@ -144,6 +144,7 @@
 | `rvcn_stream_set_speaker_id(s, id)` | `engine.set_speaker_id(id)` | 即時 (CPU)。GPU は `RVCN_ERR_UNSUPPORTED` |
 | `rvcn_stream_set_index(s, index_ratio, protect)` | `engine.set_index(ratio, protect)` | 即時 |
 | `rvcn_stream_get_times(s, &t)` | `engine.times()` | 直近のチャンクの時間 (ms): hubert / f0 / synth / total、`calls` = 作成からのチャンク数 |
+| `rvcn_stream_set_loudness_follow(s, amount)` | `engine.set_loudness_follow(amount)` | 即時。出力の音量を入力に合わせる強さ (0〜1、既定 0 = 何もしない) |
 | `rvcn_stream_index_ms(s)` | `engine.index_ms()` | 直近のチャンクの index 検索 + 混合 (ms) |
 | `rvcn_stream_resample_ms(s)` | `engine.resample_ms()` | 直近のチャンクの周波数変換 (入力側 + 出力側、ms) |
 | `rvcn_backend_name(id)` / `rvcn_backend_status(id, reason, n)` | `rvcn::backends()` / `backend_status()` | バックエンドがこの環境で使えるか (使えない理由つき) |

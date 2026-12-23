@@ -140,6 +140,9 @@ export const ko: Dict = {
   noiseGateThreshold: "노이즈 게이트 임계값 (dB)",
   noiseGateOpen: "열림",
   noiseGateClosed: "닫힘",
+  loudnessFollow: "입력 음량 따라가기",
+  loudnessFollowHelp:
+    "변환된 목소리의 음량을 입력 음량의 변화에 맞춥니다 (RVC의 rms_mix_rate를 뒤집은 값). 0은 맞추지 않고 1은 완전히 맞춥니다. 작은 목소리나 말끝의 강약을 살리고 싶을 때 올리세요. 올릴수록 숨소리와 실내 소음의 크기도 출력에 나타납니다.",
   monitorHelp: "변환된 음성을 주 출력과 별개로 두 번째 장치 (예: 헤드폰)에서도 재생합니다.",
   monitorOn: "모니터: {name}",
   monitorOff: "모니터: 끔",

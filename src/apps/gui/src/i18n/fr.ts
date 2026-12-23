@@ -141,6 +141,9 @@ export const fr: Dict = {
   noiseGateThreshold: "Seuil du noise gate (dB)",
   noiseGateOpen: "ouvert",
   noiseGateClosed: "fermé",
+  loudnessFollow: "Suivre le volume d’entrée",
+  loudnessFollowHelp:
+    "Le volume de la voix convertie suit celui de l’entrée (l’inverse de rms_mix_rate dans RVC). 0 ne change rien, 1 le suit complètement. Augmentez pour garder la voix basse et les fins de mots. Plus la valeur est haute, plus la respiration et le bruit de la pièce s’entendent aussi.",
   monitorHelp:
     "Diffuse aussi la voix convertie sur un second périphérique (par exemple votre casque), indépendamment de la sortie principale.",
   monitorOn: "Monitoring : {name}",

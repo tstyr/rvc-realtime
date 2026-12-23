@@ -140,6 +140,9 @@ export const zh: Dict = {
   noiseGateThreshold: "噪声门阈值 (dB)",
   noiseGateOpen: "开",
   noiseGateClosed: "关",
+  loudnessFollow: "跟随输入音量",
+  loudnessFollowHelp:
+    "让转换后的音量跟随输入音量的变化（与 RVC 的 rms_mix_rate 方向相反）。0 表示不跟随，1 表示完全跟随。想保留小声说话和句尾的强弱时可以调高。值越高，呼吸声和环境噪声的大小也越会出现在输出中。",
   monitorHelp: "在主输出之外,同时在第二个设备 (例如你的耳机) 上播放转换后的声音。",
   monitorOn: "监听:{name}",
   monitorOff: "监听:关闭",

@@ -162,6 +162,9 @@ pub struct GlobalSettings {
     pub noise_gate: bool,
     /// ノイズゲートのしきい値 (dBFS、RMS)。 [即時]
     pub noise_gate_db: f64,
+    /// 出力の音量を入力の音量にどこまで合わせるか (0〜1)。0 は合わせない (モデルの出力のまま)、1 は完全に合わせる。
+    /// RVC 公式の `1 − rms_mix_rate` に当たる。素通しには効かない。 [即時]
+    pub loudness_follow: f64,
     /// 入力の滞留がこれを超えたら古い入力を捨てる (秒)。 [即時]
     #[serde(rename = "max_backlog_sec", with = "centi")]
     pub max_backlog_cs: u32,
@@ -198,6 +201,7 @@ impl Default for GlobalSettings {
             monitor_gain_db: 0.0,
             noise_gate: false,
             noise_gate_db: -50.0,
+            loudness_follow: 0.0,
             max_backlog_cs: 40,
             passthrough: false,
             prevent_sleep: true,
@@ -251,6 +255,11 @@ impl GlobalSettings {
                 "noise_gate_db must be within -100..0 dB",
             ));
         }
+        if !(0.0..=1.0).contains(&self.loudness_follow) {
+            return Err(ServerCoreError::invalid(
+                "loudness_follow must be within 0..1",
+            ));
+        }
         if !(0.0..=1024.0).contains(&self.gpu_cache_max_gb) {
             return Err(ServerCoreError::invalid(
                 "gpu_cache_max_gb must be within 0..1024",
@@ -281,8 +290,8 @@ impl GlobalSettings {
     pub fn effect(key: &str) -> Effect {
         match key {
             "input_gain_db" | "output_gain_db" | "monitor_gain_db" | "noise_gate"
-            | "noise_gate_db" | "passthrough" | "max_backlog_sec" | "prevent_sleep"
-            | "gpu_cache_max_gb" => Effect::Immediate,
+            | "noise_gate_db" | "loudness_follow" | "passthrough" | "max_backlog_sec"
+            | "prevent_sleep" | "gpu_cache_max_gb" => Effect::Immediate,
             _ => Effect::Rebuild,
         }
     }
@@ -483,6 +492,24 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+
+    #[test]
+    fn loudness_follow_is_off_immediate_and_range_checked() {
+        let g = GlobalSettings::default();
+        assert_eq!(g.loudness_follow, 0.0);
+        assert_eq!(GlobalSettings::effect("loudness_follow"), Effect::Immediate);
+        // この項目が無い、以前の版の設定ファイル
+        let mut old = serde_json::to_value(&g).unwrap();
+        old.as_object_mut().unwrap().remove("loudness_follow");
+        assert_eq!(serde_json::from_value::<GlobalSettings>(old).unwrap(), g);
+        for (value, ok) in [(0.0, true), (1.0, true), (-0.1, false), (1.1, false)] {
+            let next = GlobalSettings {
+                loudness_follow: value,
+                ..Default::default()
+            };
+            assert_eq!(next.validate().is_ok(), ok, "{value}");
+        }
     }
 
     #[test]
