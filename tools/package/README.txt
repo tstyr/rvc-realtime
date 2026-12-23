@@ -14,6 +14,7 @@ English follows the Japanese text.
     macOS    VCClient.app をダブルクリック
     Linux    ./vcclient-app
   ウィンドウを閉じると、サーバも終わります。
+  Windows では、ZIP をすべて展開してから起動してください。
 
   サーバだけ (ブラウザか API から使う):
     Windows  vcclient-server.exe
@@ -22,6 +23,13 @@ English follows the Japanese text.
   起動したら、ブラウザで http://127.0.0.1:18888/ を開きます。ポート 18888 が使われているときは、
   空いている次のポートを使います (実際の場所は起動時に表示されます)。--port で指定したときは、
   そのポートだけを使います。オプションの一覧は vcclient-server --help。
+
+起動できないとき (Windows)
+--------------------------
+理由、ログのフォルダ、次の手順がメッセージの窓に出ます (Ctrl+C で文章をコピーできます)。
+    WebView2 がない        https://developer.microsoft.com/microsoft-edge/webview2/ の「Evergreen」版を入れる
+    CPU が対応していない   AVX2、FMA、F16C に対応した CPU が必要です
+    サーバが終了した       表示された内容と %APPDATA%\vcclient\logs を確認する
 
 最初の起動
 ----------
@@ -52,7 +60,7 @@ GPU
 
 動作条件
 --------
-    Windows  Windows 10/11 (x64、AVX2)。ウィンドウには WebView2 ランタイム (Windows 11 には付属)
+    Windows  Windows 10/11 (x64、AVX2・FMA・F16C)。ウィンドウには WebView2 ランタイム (Windows 11 には付属)
     macOS    Apple シリコン、macOS 14 以降
     Linux    x86-64 (AVX2)、glibc 2.39 以降、ALSA (libasound2)。ウィンドウには WebKitGTK 4.1
              (Ubuntu: libwebkit2gtk-4.1-0)
@@ -75,6 +83,7 @@ Start
     macOS    double-click VCClient.app
     Linux    ./vcclient-app
   Closing the window stops the server.
+  On Windows, extract the whole ZIP before starting.
 
   Server only (use it from a browser or through the API):
     Windows  vcclient-server.exe
@@ -83,6 +92,15 @@ Start
   Then open http://127.0.0.1:18888/ in a browser. If port 18888 is in use, the
   server takes the next free port; the address is printed when it starts. A port
   given with --port is used as it is. All options: vcclient-server --help.
+
+If it does not start (Windows)
+------------------------------
+A message box names the cause, the log folder and the next step (Ctrl+C copies
+its text).
+    WebView2 missing       install the "Evergreen" runtime from
+                           https://developer.microsoft.com/microsoft-edge/webview2/
+    CPU not supported      a CPU with AVX2, FMA and F16C is needed
+    Server stopped         read the message and %APPDATA%\vcclient\logs
 
 First start
 -----------
@@ -121,8 +139,8 @@ Choose the backend in "Advanced settings". The CPU alone works too.
 
 Requirements
 ------------
-    Windows  Windows 10/11 (x64, AVX2); the window needs the WebView2 runtime
-             (part of Windows 11)
+    Windows  Windows 10/11 (x64; AVX2, FMA, F16C); the window needs the WebView2
+             runtime (part of Windows 11)
     macOS    Apple silicon, macOS 14 or later
     Linux    x86-64 (AVX2), glibc 2.39 or later, ALSA (libasound2); the window
              needs WebKitGTK 4.1 (Ubuntu: libwebkit2gtk-4.1-0)

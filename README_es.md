@@ -82,6 +82,8 @@ Además, ambas versiones descargan en el primer inicio los modelos compartidos n
 
 ### 1. Descargar e iniciar
 
+> **Este fork (tstyr/rvc-realtime) aún no ha publicado ninguna versión.** El enlace de abajo es de la versión original (upstream). Para obtener este fork, consulta [README_en.md](README_en.md).
+
 Obtén la descarga para tu OS en [Releases](https://github.com/w-okada/voice-changer/releases) y extráela.
 
 | OS | Con ventana | Solo servidor |

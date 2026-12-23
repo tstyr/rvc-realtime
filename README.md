@@ -90,21 +90,71 @@ v3 は作り直した版です。v2 までの設定、データ、API との互�
 
 ### 1. 入手して起動する
 
-[Releases](https://github.com/w-okada/voice-changer/releases) から、OS に合った配布物を取得して展開します。
+このフォーク (tstyr/rvc-realtime) の Windows 版の入手方法です。**公開しているリリースはまだありません。** いまは GitHub Actions が作る ZIP を使います。
 
-| OS | ウィンドウつきで起動 | サーバだけ起動 |
-|---|---|---|
-| Windows | `vcclient-app.exe` をダブルクリック | `vcclient-server.exe` |
-| macOS | `VCClient.app` をダブルクリック | `VCClient.app/Contents/MacOS/vcclient-server --port 18888` |
-| Linux | `./vcclient-app` | `./vcclient-server` |
+必要なもの: 64 ビット版の Windows 10 / 11、AVX2・FMA・F16C に対応した CPU、WebView2 ランタイム (Windows 11 には付属)。管理者権限は要りません。
 
-サーバだけを起動したときは、ブラウザで `http://127.0.0.1:18888/` を開きます。ポート 18888 が使われているときは、
-空いている次のポートを使います。実際の場所は起動時に表示されます。
+#### ZIP を取得する
 
-このアプリにはコード署名がありません。
+1. GitHub にサインインして、[Windows build の実行一覧](https://github.com/tstyr/rvc-realtime/actions/workflows/build.yml) を開きます。
+2. `main` ブランチの成功した実行を開き、**Artifacts** の `vcclient-windows-x86_64` を取得します。保存期間は 7 日です。
+   期限が切れて取得できないときは、[ソースからビルド](docs/development.md) してください。
 
-- Windows: SmartScreen の警告が出たら、「詳細情報」→「実行」。
-- macOS: 初回は `VCClient.app` を右クリック →「開く」。開けないときは `xattr -dr com.apple.quarantine VCClient.app`。
+#### 方法 A: 展開して起動する
+
+1. 取得した ZIP を「すべて展開」します。中に `vcclient-<版>-windows-x86_64.zip` があるので、それも展開します。
+2. 展開したフォルダの `vcclient-app.exe` をダブルクリックします。
+
+#### 方法 B: インストーラーを使う
+
+[tools/setup/install.ps1](tools/setup/install.ps1) は、`%LOCALAPPDATA%\Programs\rvc-realtime` に入れて、スタート メニューに登録します。
+このリポジトリを取得し (`git clone`、または「Code」→「Download ZIP」)、そのフォルダを開いた PowerShell で実行します。
+
+```powershell
+.\tools\setup\install.ps1 -ZipPath "$env:USERPROFILE\Downloads\vcclient-windows-x86_64.zip"
+```
+
+- 取得した ZIP をそのまま指定できます。`-ZipPath` の場合は SHA-256 を表示するだけで、照合はしません。
+- リリースを公開した後は、引数なしで実行すると最新版を取得し、SHA-256 を照合して入れます。
+  SHA-256 は同じリリースにある値なので、ダウンロードの破損は分かりますが、リリース自体の改ざんは分かりません。
+- 更新は同じ手順です。失敗した場合は前の版が残ります。実行中の VCClient は先に終了してください。
+- `-InstallDir <フォルダ>` で場所を変え、`-NoShortcut` でショートカットを省けます。
+- `-Uninstall` はプログラムとショートカットを削除します。モデルと設定 (`%APPDATA%\vcclient`) は残ります。
+
+Windows の既定の設定では、PowerShell のスクリプトは実行できません。「スクリプトの実行が無効」や「デジタル署名されていません」と
+表示される場合は、方法 A を使ってください。
+
+#### 起動
+
+| 使い方 | 起動するもの |
+|---|---|
+| ウィンドウつき | `vcclient-app.exe` (インストーラーを使った場合はスタート メニューの「rvc-realtime」) |
+| サーバだけ | `vcclient-server.exe` を起動し、ブラウザで `http://127.0.0.1:18888/` を開く |
+
+ポート 18888 が使われているときは、空いている次のポートを使います。実際の場所は起動時に表示されます。
+
+このアプリにはコード署名がありません。SmartScreen の警告が出たら、入手元を確かめたうえで「詳細情報」→「実行」を選びます。
+
+#### 起動できないとき
+
+Windows では、起動できない理由、ログのフォルダ、次の手順をメッセージの窓に表示します (Ctrl+C で文章をコピーできます)。
+
+| 表示や症状 | すること |
+|---|---|
+| WebView2 ランタイムがない | [Microsoft のページ](https://developer.microsoft.com/microsoft-edge/webview2/) から「Evergreen」版を入れる |
+| CPU が AVX2・FMA・F16C に対応していない | 対応した CPU の PC を使う。仮想マシンでは CPU の機能の設定を確認する |
+| サーバが起動の途中で終了した | 表示された内容と `%APPDATA%\vcclient\logs` を確認する |
+| サーバが応答しない | もう一度起動する。繰り返す場合はログと GPU のドライバを確認する |
+| `vcclient-server.exe` がない | ZIP をすべて展開する。セキュリティ ソフトが削除していないか記録を確認する |
+
+詳しくは [トラブルシューティング](docs/troubleshooting.md) を参照してください。
+
+#### 上流版と、ほかの OS
+
+このフォークが作る配布物は Windows x64 だけです。上流の [w-okada/voice-changer](https://github.com/w-okada/voice-changer) の配布物は
+[Releases (上流版)](https://github.com/w-okada/voice-changer/releases) にあります。このフォークの変更は含まれません。
+上流版の起動は、macOS では `VCClient.app` (初回は右クリック →「開く」。開けないときは `xattr -dr com.apple.quarantine VCClient.app`)、
+Linux では `./vcclient-app` (サーバだけなら `./vcclient-server`) です。
 
 ### 2. 最初の起動
 
@@ -210,6 +260,7 @@ vcclient-server --listen 0.0.0.0 --allow-lan --https
 |---|---|---|
 | Linux (x86-64) | `tools/package/package_linux.sh` | Linux |
 | Windows (x64) | `tools/package/package_windows.sh` | Linux (llvm-mingw でクロスビルド) |
+| Windows (x64) | `tools/package/build_windows.ps1` | Windows ([手順](docs/development.md)) |
 | macOS (Apple シリコン) | `tools/package/package_macos.sh` | Mac |
 
 必要な道具は、各スクリプトの先頭に書いてあります。
