@@ -13,6 +13,28 @@ bash tools/package/package_windows.sh
 
 GitHub Actions の **Windows build** は、PR と `main` への push で Windows x64 の ZIP を自動生成します。手動でも実行でき、実行結果の **Artifacts** から ZIP を 7 日間取得できます。`v` で始まるタグを push するか、手動実行時に `release_tag` を指定すると、ZIP を下書きのリリースに添付します。
 
+## Windows 上でのビルド
+
+```powershell
+$env:LLVM_MINGW = '<llvm-mingw を展開した場所>'
+.\tools\package\build_windows.ps1
+```
+
+`package_windows.sh` と同じ設定と中身の ZIP を `dist-package\` に作ります。要るものは Rust、llvm-mingw (UCRT x86_64 版)、Node.js、pnpm で、
+スクリプトは足りないものを表示するだけで、何もインストールしません。並列数は環境変数 `CARGO_BUILD_JOBS` で変えられます。
+
+- Rust のホストが `x86_64-pc-windows-gnu` の場合 (`rustup default 1.96.1-x86_64-pc-windows-gnu`) は、ほかに要るものはありません。
+  この構成で確認しています。
+- ホストが MSVC の場合は、target `x86_64-pc-windows-gnu` を追加し、ビルドスクリプトをリンクするための MSVC Build Tools が要ります。
+  この構成は未確認です。
+
+PowerShell のスクリプトが実行できない設定の PC では、このスクリプトは使えません。
+
+## インストーラーの試験
+
+`powershell -File tools\setup\test-install.ps1` は、一時フォルダと合成した ZIP で `install.ps1` を確認します。ネットワークは使いません。
+CI の **CPU checks** でも実行します。
+
 ## 隔離起動
 
 ハッシュと由来、スキャン結果を確認してから、新しいフォルダでサーバーの `--help` を確認します。

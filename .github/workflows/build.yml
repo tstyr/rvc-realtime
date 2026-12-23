@@ -80,8 +80,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
         run: |
+          # tools/setup/install.ps1 が照合に使う (ファイル名だけを書く)
+          (cd artifacts && sha256sum -- *.zip > SHA256SUMS.txt)
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$TAG" -- "$TAG" artifacts/*.zip
+            gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$TAG" -- "$TAG" artifacts/*.zip artifacts/SHA256SUMS.txt
           else
-            gh release create --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "$TAG" -- "$TAG" artifacts/*.zip
+            gh release create --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "$TAG" -- "$TAG" artifacts/*.zip artifacts/SHA256SUMS.txt
           fi

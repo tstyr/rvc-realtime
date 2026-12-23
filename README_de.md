@@ -82,6 +82,8 @@ Beide Versionen laden außerdem beim ersten Start die für die Umwandlung nötig
 
 ### 1. Herunterladen und starten
 
+> **Dieser Fork (tstyr/rvc-realtime) hat noch kein Release veröffentlicht.** Der Link unten führt zur Upstream-Version. So erhalten Sie diesen Fork: [README_en.md](README_en.md).
+
 Laden Sie den Download für Ihr OS von [Releases](https://github.com/w-okada/voice-changer/releases) herunter und entpacken Sie ihn.
 
 | OS | Mit Fenster | Nur Server |

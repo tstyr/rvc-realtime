@@ -48,3 +48,13 @@ jobs:
             cargo +1.96.1 fmt --manifest-path "$manifest" --check
             cargo +1.96.1 test --locked --manifest-path "$manifest"
           done
+
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Test the Windows installer with Windows PowerShell 5.1
+        shell: powershell
+        run: .\tools\setup\test-install.ps1
