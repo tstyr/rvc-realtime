@@ -204,6 +204,16 @@ export const es: Dict = {
   overrunsHelp:
     "bloques cuyo procesamiento tardó más que la duración del bloque (ahí el audio se entrecortó)",
   backendReason: "{name}: no disponible — {reason}",
+  gpuDevice: "GPU",
+  gpuAutomatic: "Automática",
+  gpuAutomaticNow: "Automática ({name})",
+  gpuMissing: "GPU {number} (no encontrada)",
+  gpuSearching: "Buscando GPU…",
+  cpuFallback:
+    "La GPU ha dejado de funcionar, así que la conversión sigue en la CPU. Su configuración no ha cambiado.",
+  cpuFallbackAdvice:
+    "La CPU es más lenta. Si el audio se entrecorta, elija una duración de bloque mayor. Si se repite, actualice el controlador gráfico y reinicie el equipo.",
+  retryGpu: "Volver a probar la GPU",
   serverDevices: "Dispositivos del equipo servidor",
   browserDevices: "Dispositivos de este navegador",
   netMonitor: "Monitor (este navegador)",

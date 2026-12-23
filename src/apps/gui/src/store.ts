@@ -157,6 +157,7 @@ export interface UploadProgress {
 export let client = new VcClient();
 let unsubscribe: (() => void) | null = null;
 let nextToast = 1;
+let readingGpus = false;
 
 export function toast(text: string) {
   const same = state.toasts.find((t) => t.text === text);
@@ -261,6 +262,14 @@ export async function connect() {
           .info()
           .then((info) => set({ info }))
           .catch(() => undefined);
+      }
+      // GPU の一覧がそろった: 初回はバックエンドの設定も変わるので、一緒に読み直す
+      if (status.gpus_ready && state.info?.gpus?.ready === false && !readingGpus) {
+        readingGpus = true;
+        Promise.all([client.info(), refreshSettings()])
+          .then(([info]) => set({ info }))
+          .catch(() => undefined)
+          .finally(() => (readingGpus = false));
       }
       // モデルの選択や経路が (ほかのクライアントの操作で) 変わったら、設定と一覧を取り直す
       if (before && (before.data_epoch ?? 0) !== (status.data_epoch ?? 0)) {
@@ -406,6 +415,8 @@ export const actions = {
       // 待たない (マイクの許可待ちなどで、開始の操作そのものを止めないため)
       if (isNetwork()) void startBrowserAudio();
     }),
+  /** CPU に切り替わったあと、GPU から試す。開始と違い、このブラウザのマイクはつながない (音声の経路は変えない)。 */
+  retryGpu: () => run(async () => set({ status: (await client.start()).status })),
   stop: () =>
     run(async () => {
       stopBrowserAudio();

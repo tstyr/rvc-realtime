@@ -199,6 +199,16 @@ export const en = {
   overrunsLine: "Overruns: {n}",
   overrunsHelp: "blocks whose processing took longer than the chunk length (the audio broke up there)",
   backendReason: "{name}: unavailable — {reason}",
+  gpuDevice: "GPU",
+  gpuAutomatic: "Automatic",
+  gpuAutomaticNow: "Automatic ({name})",
+  gpuMissing: "GPU {number} (not found)",
+  gpuSearching: "Looking for GPUs…",
+  cpuFallback:
+    "The GPU stopped working, so the conversion is running on the CPU. Your settings are unchanged.",
+  cpuFallbackAdvice:
+    "The CPU is slower. If the audio breaks up, choose a longer chunk length. If this keeps happening, update the graphics driver and restart the computer.",
+  retryGpu: "Try the GPU again",
   serverDevices: "Devices of the server computer",
   browserDevices: "Devices of this browser",
   netMonitor: "Monitor (this browser)",

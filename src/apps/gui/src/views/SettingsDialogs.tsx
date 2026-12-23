@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { BackendName, GpuRuntimeInfo, Precision } from "../api/types";
+import type { BackendName, GpuInfo, GpuRuntimeInfo, Info, Precision } from "../api/types";
 import { Dialog } from "../components/Dialog";
 import { Rows, Slider } from "../components/Slider";
 import { DeviceErrorNotice, DeviceSelect, ExclusiveCheck, useMonitorBlocked } from "./Controls";
@@ -247,7 +247,12 @@ export function AdvancedDialog(props: { onClose: () => void }) {
     refreshCache().catch(() => undefined);
   }, []);
   if (!info || !g) return null;
-  const hint = !hintDismissed && g.backend !== info.recommended_backend;
+  // GPU で使えているのに CPU は勧めない (GPU を調べている途中や、専用メモリの小さい GPU では、勧める値が CPU になる)
+  const usable = info.backends.find((b) => b.name === g.backend)?.available !== false;
+  const hint =
+    !hintDismissed &&
+    g.backend !== info.recommended_backend &&
+    !(info.recommended_backend === "cpu" && usable);
   // この配布物に入っていないバックエンドは出さない (いま選ばれているものだけは、あれば出す)
   const shownBackends = info.backends.filter((b) => b.packaged !== false || b.name === g.backend);
   return (
@@ -286,6 +291,7 @@ export function AdvancedDialog(props: { onClose: () => void }) {
             </span>
           ))}
       </label>
+      {g.backend === "directml" && info.gpus ? <GpuSelect gpus={info.gpus} value={g.gpu_device} /> : null}
       <GpuRuntimeSection />
       <label className="field">
         <span>{t("precision")}</span>
@@ -368,6 +374,59 @@ export function AdvancedDialog(props: { onClose: () => void }) {
         </div>
       </div>
     </Dialog>
+  );
+}
+
+/** DirectML で使う GPU。使えないものは選べず、理由を下に出す。保存してある番号は、一覧に無くても選択肢に残す。 */
+function GpuSelect(props: { gpus: NonNullable<Info["gpus"]>; value: number | null }) {
+  const t = useT();
+  const { ready, adapters } = props.gpus;
+  const label = (g: GpuInfo) => `${g.name} (${Math.round(g.dedicated_mib / 1024)} GB)`;
+  const usable = adapters.filter((g) => g.usable);
+  const automatic = adapters.find((g) => g.automatic);
+  const saved = props.value;
+  // 選択肢に出していない番号: 同じ GPU の別の番号、使えない GPU、いまは無い GPU
+  const same = adapters.find(
+    (g) => g.device === saved || (saved !== null && g.also_listed_as.includes(saved)),
+  );
+  const extra = saved !== null && !usable.some((g) => g.device === saved);
+  return (
+    <label className="field">
+      <span>{t("gpuDevice")}</span>
+      <select
+        value={saved ?? ""}
+        data-testid="gpu-device"
+        onChange={(e) =>
+          void actions.patch({ gpu_device: e.target.value === "" ? null : Number(e.target.value) })
+        }
+      >
+        <option value="">
+          {automatic ? t("gpuAutomaticNow", { name: automatic.name }) : t("gpuAutomatic")}
+        </option>
+        {usable.map((g) => (
+          <option key={g.device} value={g.device}>
+            {g.device}: {label(g)}
+          </option>
+        ))}
+        {extra ? (
+          <option value={saved}>
+            {same
+              ? `${saved}: ${label(same)}${same.usable ? "" : ` (${t("backendUnavailable")})`}`
+              : ready
+                ? t("gpuMissing", { number: saved })
+                : saved}
+          </option>
+        ) : null}
+      </select>
+      {ready ? null : <span className="muted small">{t("gpuSearching")}</span>}
+      {adapters
+        .filter((g) => !g.usable)
+        .map((g) => (
+          <span className="muted small" key={g.device}>
+            {t("backendReason", { name: g.name, reason: g.reason ?? "" })}
+          </span>
+        ))}
+    </label>
   );
 }
 

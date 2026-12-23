@@ -205,6 +205,16 @@ export const fr: Dict = {
   overrunsHelp:
     "blocs dont le traitement a duré plus longtemps que la durée de bloc (le son a été haché à ces endroits)",
   backendReason: "{name} : indisponible — {reason}",
+  gpuDevice: "GPU",
+  gpuAutomatic: "Automatique",
+  gpuAutomaticNow: "Automatique ({name})",
+  gpuMissing: "GPU {number} (introuvable)",
+  gpuSearching: "Recherche des GPU…",
+  cpuFallback:
+    "Le GPU ne fonctionne plus : la conversion continue sur le CPU. Vos réglages n'ont pas changé.",
+  cpuFallbackAdvice:
+    "Le CPU est plus lent. Si le son est haché, choisissez une durée de bloc plus longue. Si cela se répète, mettez à jour le pilote graphique et redémarrez l'ordinateur.",
+  retryGpu: "Réessayer le GPU",
   serverDevices: "Périphériques de l'ordinateur serveur",
   browserDevices: "Périphériques de ce navigateur",
   netMonitor: "Monitoring (ce navigateur)",

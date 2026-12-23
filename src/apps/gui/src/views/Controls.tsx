@@ -200,6 +200,18 @@ export function MainControls() {
           {t("sharedWaiting")}
         </p>
       ) : null}
+      {status.backend_fallback ? (
+        <div className="notice stack tight" role="alert" data-testid="backend-fallback">
+          <span>{t("cpuFallback")}</span>
+          <span className="small">{t("cpuFallbackAdvice")}</span>
+          <span className="muted small">{status.backend_fallback.reason}</span>
+          <div className="row">
+            <button data-testid="retry-gpu" disabled={busy} onClick={() => void actions.retryGpu()}>
+              {t("retryGpu")}
+            </button>
+          </div>
+        </div>
+      ) : null}
       {status.device_error ? (
         <DeviceErrorNotice error={status.device_error} />
       ) : status.last_error ? (
