@@ -286,6 +286,7 @@ extern "C" int rvcn_directml_create(const rvcn_backend_params* p, rvcn_backend_i
   return guarded(RVCN_ERR_LOAD, err, errn, [&] {
     bool upload = false;
     const rvcn_backend_instance blank = *out;
+    std::string lost;
     try {
       return create_once(p, out, 0, upload);
     } catch (const dml::DeviceRemoved& first) {
@@ -293,8 +294,13 @@ extern "C" int rvcn_directml_create(const rvcn_backend_params* p, rvcn_backend_i
       // first attempt is released by now, so the other way can be tried once on a new device.
       if (!upload) throw;
       std::fprintf(stderr, "[rvcn] %s; retrying with the weights copied to video memory\n", first.what());
+      lost = first.what();
     }
     *out = blank;
-    return create_once(p, out, -1, upload);
+    try {
+      return create_once(p, out, -1, upload);
+    } catch (const std::exception& second) {  // the first failure is usually the one that explains the problem
+      throw std::runtime_error(lost + "; the second attempt failed too: " + second.what());
+    }
   });
 }

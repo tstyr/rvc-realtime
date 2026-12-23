@@ -8,8 +8,10 @@ Windows Server 2025 build 26100、Core i7-6700、GeForce GTX 1070 (8 GB)、ド�
 
 | 版 | 結果 |
 | --- | --- |
-| `5d1d0fe` | `CreateCommandAllocator failed (HRESULT 0x887a0005)` で構築に失敗。3 回とも再現 |
+| `5d1d0fe` | `CreateCommandAllocator failed (HRESULT 0x887a0005)` で構築に失敗。3 回とも再現。`GetDeviceRemovedReason` は `0x887a0001` |
+| `5d1d0fe`、キューを direct に変更 | 同じ失敗 |
 | 修正後 | 構築に成功。1 回の計測で約 4.2 秒 |
+| 修正後、`RVCN_DML_WEIGHTS=upload` | 1 回目でデバイスを失い、コピーの経路でやり直して成功。出力は通常の起動とバイト単位で一致 |
 
 ## CPU との出力差
 
@@ -19,6 +21,8 @@ Windows Server 2025 build 26100、Core i7-6700、GeForce GTX 1070 (8 GB)、ド�
 | --- | ---: | ---: |
 | index なし (単一グラフ) | 65.57 dB | 36.38 dB |
 | 合成 index、混合率 0.5、Protect 0.33 (3 グラフ) | 87.64 dB | 81.19 dB |
+
+index なしの方が差の大きいチャンクを含む理由は調べていません。
 
 ## 処理時間
 

@@ -145,7 +145,8 @@ struct Device {
     weights_from_upload = vendor_id == kVendorAmd;
     if (const char* mode = std::getenv("RVCN_DML_WEIGHTS")) {  // diagnosis: "upload" or "copy"
       if (!std::strcmp(mode, "upload")) weights_from_upload = true;
-      if (!std::strcmp(mode, "copy")) weights_from_upload = false;
+      else if (!std::strcmp(mode, "copy")) weights_from_upload = false;
+      else if (*mode) std::fprintf(stderr, "[rvcn] RVCN_DML_WEIGHTS=%s ignored (use upload or copy)\n", mode);
     }
     chk(D3D12CreateDevice(pick.get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&d3d)), "D3D12CreateDevice");
     pick->QueryInterface(IID_PPV_ARGS(&adapter3));
@@ -191,19 +192,24 @@ struct Device {
   }
 
   // Throws DeviceRemoved, naming the reason, if the GPU dropped this device.  D3D12 reports the loss through whatever
-  // call comes next (often an unrelated one), so this is asked right after every submission and wait.
+  // call comes next (often an unrelated one), so this is asked after a submission and whenever such a call fails.
   void check_alive(const char* during) const {
     const HRESULT hr = d3d->GetDeviceRemovedReason();
     if (SUCCEEDED(hr)) return;
     const char* why = hr == DXGI_ERROR_DEVICE_HUNG ? "the GPU stopped responding" :
                       hr == DXGI_ERROR_DEVICE_RESET ? "the GPU was reset" :
                       hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR ? "the graphics driver failed" :
-                      hr == DXGI_ERROR_INVALID_CALL ? "the graphics driver rejected a command" :
+                      hr == DXGI_ERROR_INVALID_CALL ? "a command was rejected as invalid" :
                       hr == DXGI_ERROR_DEVICE_REMOVED ? "the GPU was removed or its driver was updated" : "unknown reason";
     char b[400];
     std::snprintf(b, sizeof b, "DirectML (%s): GPU device lost during %s: %s (HRESULT 0x%08lx)", adapter_name.c_str(),
                   during, why, static_cast<unsigned long>(hr));
     throw DeviceRemoved(b);
+  }
+  // chk() for calls on a live device: a lost device is reported as such and not as the failure of this call
+  void chk_alive(HRESULT hr, const char* what) const {
+    if (FAILED(hr)) check_alive(what);
+    chk(hr, what);
   }
 
   ID3D12Resource* buffer(UINT64 size, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_FLAGS flags,
@@ -257,11 +263,11 @@ struct Device {
   // Recording continues on another list (kSlots allocator/list pairs are rotated; a slot is reused only after
   // its previous submission has completed).
   UINT64 submit() {
-    chk(list->Close(), "CommandList::Close");
+    chk_alive(list->Close(), "CommandList::Close");
     ID3D12CommandList* l[] = {list};
     queue->ExecuteCommandLists(1, l);
     ++fence_value;
-    chk(queue->Signal(fence, fence_value), "Signal");
+    chk_alive(queue->Signal(fence, fence_value), "Signal");
     slot_fence_[cur_] = fence_value;
     check_alive("command submission");
     rotate();
@@ -272,13 +278,13 @@ struct Device {
     for (int i = 0; i < n_pending_; ++i)
       if (pending_slot_[i] == cur_) throw std::runtime_error("command list slots exhausted");
     if (!slot_alloc_[cur_]) {
-      chk(d3d->CreateCommandAllocator(queue_type_, IID_PPV_ARGS(&slot_alloc_[cur_])), "CreateCommandAllocator");
-      chk(d3d->CreateCommandList(0, queue_type_, slot_alloc_[cur_], nullptr, IID_PPV_ARGS(&slot_list_[cur_])),
-          "CreateCommandList");
+      chk_alive(d3d->CreateCommandAllocator(queue_type_, IID_PPV_ARGS(&slot_alloc_[cur_])), "CreateCommandAllocator");
+      chk_alive(d3d->CreateCommandList(0, queue_type_, slot_alloc_[cur_], nullptr, IID_PPV_ARGS(&slot_list_[cur_])),
+                "CreateCommandList");
     } else {
       wait(slot_fence_[cur_], false);
-      chk(slot_alloc_[cur_]->Reset(), "CommandAllocator::Reset");
-      chk(slot_list_[cur_]->Reset(slot_alloc_[cur_], nullptr), "CommandList::Reset");
+      chk_alive(slot_alloc_[cur_]->Reset(), "CommandAllocator::Reset");
+      chk_alive(slot_list_[cur_]->Reset(slot_alloc_[cur_], nullptr), "CommandList::Reset");
     }
     alloc = slot_alloc_[cur_];
     list = slot_list_[cur_];
@@ -289,7 +295,7 @@ struct Device {
   // (e.g. right after the previous call) and executed as soon as the next input has been written.
   void finish() {
     if (n_pending_ >= kSlots - 1) throw std::runtime_error("finish: too many pending command lists");
-    chk(list->Close(), "CommandList::Close");
+    chk_alive(list->Close(), "CommandList::Close");
     pending_[n_pending_] = list;
     pending_slot_[n_pending_++] = cur_;
     rotate();
@@ -300,7 +306,7 @@ struct Device {
     if (n_pending_ == 0) return fence_value;
     queue->ExecuteCommandLists(UINT(n_pending_), pending_);
     ++fence_value;
-    chk(queue->Signal(fence, fence_value), "Signal");
+    chk_alive(queue->Signal(fence, fence_value), "Signal");
     for (int i = 0; i < n_pending_; ++i) slot_fence_[pending_slot_[i]] = fence_value;
     if (!keep) n_pending_ = 0;
     return fence_value;
@@ -311,11 +317,11 @@ struct Device {
     if (spin) {
       while (fence->GetCompletedValue() < value) _mm_pause();
     } else if (fence->GetCompletedValue() < value) {
-      chk(fence->SetEventOnCompletion(value, event), "SetEventOnCompletion");
+      chk_alive(fence->SetEventOnCompletion(value, event), "SetEventOnCompletion");
       WaitForSingleObject(event, INFINITE);
     }
     if (fence->GetCompletedValue() == UINT64_MAX) check_alive("GPU execution");
-    chk(dml->GetDeviceRemovedReason(), "DirectML device removed");
+    chk_alive(dml->GetDeviceRemovedReason(), "DirectML device removed");
   }
 
   static constexpr int kSlots = 8;
