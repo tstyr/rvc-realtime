@@ -27,8 +27,6 @@ $env:LLVM_MINGW = '<llvm-mingw を展開した場所>'
   この構成で確認しています。
 - ホストが MSVC の場合は、target `x86_64-pc-windows-gnu` を追加し、ビルドスクリプトをリンクするための MSVC Build Tools が要ります。
   この構成は未確認です。
-- ネイティブビルドには、`src/crates/rvcn/build.rs` がエンジンの場所を `\\?\` で始まるパスのまま clang に渡さないようにする修正が必要です。
-  修正がない版では C++ のコンパイルで失敗します。
 
 PowerShell のスクリプトが実行できない設定の PC では、このスクリプトは使えません。
 
