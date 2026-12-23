@@ -2408,6 +2408,7 @@ struct Worker {
     applied_pitch: f32,
     applied_speaker: u32,
     applied_index: (f32, f32),
+    applied_loudness: f32,
 }
 
 impl Worker {
@@ -2457,6 +2458,7 @@ impl Worker {
             applied_pitch: 0.0,
             applied_speaker: 0,
             applied_index: (0.0, 0.5),
+            applied_loudness: 0.0,
         }
     }
 
@@ -3247,6 +3249,7 @@ impl Worker {
                         d.model_settings.index_ratio as f32,
                         d.model_settings.protect as f32,
                     );
+                    self.applied_loudness = 0.0; // 新しいエンジンは「合わせない」から始まる
                     self.rates = (info.in_sample_rate, info.out_sample_rate);
                     self.pass = None;
                     self.formant = None;
@@ -3323,6 +3326,10 @@ impl Worker {
             );
             if index != self.applied_index && engine.set_index(index.0, index.1).is_ok() {
                 self.applied_index = index;
+            }
+            let loudness = d.global.loudness_follow as f32;
+            if loudness != self.applied_loudness && engine.set_loudness_follow(loudness).is_ok() {
+                self.applied_loudness = loudness;
             }
         }
         self.shared.port.set_input_enabled(

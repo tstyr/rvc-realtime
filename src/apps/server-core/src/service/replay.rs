@@ -305,6 +305,7 @@ impl ServerCore {
             .transpose()?;
         ensure_current()?;
         let mut engine = rvcn::Engine::new(&config)?;
+        engine.set_loudness_follow(snapshot.global.loudness_follow as f32)?;
         ensure_current()?;
         if let Some(request) = layer {
             engine.arm_layer(request.layer, i64::from(request.at_ms) * 16)?;

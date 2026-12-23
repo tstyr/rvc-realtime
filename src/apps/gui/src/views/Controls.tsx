@@ -576,6 +576,19 @@ export function GainsCard() {
             />
           </>
         ) : null}
+        {g.loudness_follow !== undefined ? (
+          <Slider
+            label={t("loudnessFollow")}
+            note={t("loudnessFollowHelp")}
+            value={g.loudness_follow}
+            min={0}
+            max={1}
+            step={0.05}
+            digits={2}
+            testId="loudness-follow"
+            onChange={(v) => void actions.patch({ loudness_follow: v })}
+          />
+        ) : null}
       </Rows>
     </details>
   );

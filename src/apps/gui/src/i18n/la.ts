@@ -140,6 +140,9 @@ export const la: Dict = {
   noiseGateThreshold: "Limen portae strepitus (dB)",
   noiseGateOpen: "aperta",
   noiseGateClosed: "clausa",
+  loudnessFollow: "Vim vocis introitus sequi",
+  loudnessFollowHelp:
+    "Vis vocis conversae vim introitus sequitur (1 − rms_mix_rate in RVC). 0 nihil mutat, 1 omnino sequitur. Auge ut vox submissa et fines verborum serventur. Quo maior numerus, eo magis etiam spiritus et strepitus conclavis audiuntur.",
   monitorHelp:
     "Vocem conversam etiam in altero instrumento reddit (exempli gratia in auscultabulis tuis), ab exitu praecipuo separatim.",
   monitorOn: "Auscultatio: {name}",

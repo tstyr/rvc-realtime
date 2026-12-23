@@ -142,6 +142,9 @@ export const de: Dict = {
   noiseGateThreshold: "Schwellwert der Noise Gate (dB)",
   noiseGateOpen: "offen",
   noiseGateClosed: "geschlossen",
+  loudnessFollow: "Eingangslautstärke folgen",
+  loudnessFollowHelp:
+    "Die Lautstärke der umgewandelten Stimme folgt der Lautstärke des Eingangs (1 − rms_mix_rate in RVC). 0 ändert nichts, 1 folgt vollständig. Erhöhen, um leises Sprechen und ausklingende Wortenden zu erhalten. Je höher der Wert, desto mehr zeigen sich auch Atem und Raumgeräusche.",
   monitorHelp:
     "Gibt die umgewandelte Stimme zusätzlich auf einem zweiten Gerät wieder (zum Beispiel auf Ihrem Kopfhörer), unabhängig von der Hauptausgabe.",
   monitorOn: "Monitor: {name}",

@@ -45,6 +45,8 @@ export interface GlobalSettings {
   noise_gate?: boolean;
   /** ノイズゲートのしきい値 (dBFS、RMS。-100〜0)。 */
   noise_gate_db?: number;
+  /** 出力の音量を入力の音量に合わせる強さ (0〜1、0 = 合わせない)。古いサーバには無い。 */
+  loudness_follow?: number;
   max_backlog_sec: number;
   passthrough: boolean;
   prevent_sleep: boolean;
