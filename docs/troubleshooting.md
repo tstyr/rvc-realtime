@@ -6,11 +6,11 @@
 
 ## GPU の初期化または起動に失敗する
 
-GPU が使えないと、変換は CPU で続き、画面に「CPU で変換を続けています」という案内と理由が出ます。設定は変わりません。
+GPU が使えないと、変換は CPU で続き、画面に「GPU を使えないため、CPU で変換を続けています」という案内と理由が出ます。設定は変わりません。
 
 - 理由に `device lost` とあるときは、GPU かドライバが止まっています。グラフィックドライバを更新し、PC を再起動してから、もう一度開始します。GPU のオーバークロックや、同時に使っている重いアプリも確認します。
 - 理由に `out of memory` や `0x8007000e` とあるときは、GPU のメモリが足りません。ほかのアプリを閉じてから、もう一度開始します。
-- 理由に `DirectML.dll is too old` とあるときは、Windows に入っている DirectML が古く、GPU を使えません。Windows 11 24H2 以降に更新します。`System32` の `DirectML.dll` を `vcclient-server.exe` と同じフォルダにコピーして使うことはできません。build 26100 の PC で試すと、エンジンの構築に失敗して CPU に切り替わりました。
+- 理由に `DirectML.dll is too old` とあるときは、Windows に入っている DirectML が古く、GPU を使えません。Windows を build 26100 (Windows 11 24H2 の世代) 以降に更新します。`System32` の `DirectML.dll` を `vcclient-server.exe` と同じフォルダにコピーして使うことはできません。build 26100 の PC で試すと、エンジンの構築に失敗して CPU に切り替わりました。
 - 理由に `no GPU with number` とあるときは、保存した番号の GPU が見つかりません。詳細設定の「GPU」を「自動」に戻します。
 - CPU で音が途切れるときは、チャンク長を長くします。
 

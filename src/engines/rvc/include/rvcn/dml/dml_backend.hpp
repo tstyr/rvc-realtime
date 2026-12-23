@@ -90,8 +90,10 @@ struct Adapter {
     ID3D12Device* raw = nullptr;
     const HRESULT hr = D3D12CreateDevice(dxgi.get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&raw));
     if (SUCCEEDED(hr)) return ComOwner<ID3D12Device>(raw);
+    const char* lost = loss_reason(hr);
     char b[400];
-    std::snprintf(b, sizeof b, "%s: the graphics driver does not provide Direct3D 12 (HRESULT 0x%08lx)", name.c_str(),
+    std::snprintf(b, sizeof b, "%s: %s%s (HRESULT 0x%08lx)", name.c_str(), lost ? "GPU device lost: " : "",
+                  lost ? lost : hr == E_OUTOFMEMORY ? "out of memory" : "the graphics driver does not provide Direct3D 12",
                   static_cast<unsigned long>(hr));
     throw GpuError(b);
   }
@@ -171,7 +173,7 @@ inline ComOwner<IDXGIFactory1> dxgi_factory() {
 // HuBERT needs DML_OPERATOR_ACTIVATION_GELU, which came with feature level 5.1 (DirectML 1.9); everything else is older.
 // The level is mostly a matter of the DLL: Windows 11 22H2 came with 5.0.
 [[noreturn]] inline void directml_too_old(const std::string& found) {
-  throw GpuError("the installed DirectML.dll is too old: " + found + ", but feature level 5.1 is needed (Windows 11 24H2 has it)");
+  throw GpuError("the installed DirectML.dll is too old: " + found + ", but feature level 5.1 is needed (Windows build 26100 has it)");
 }
 inline void require_feature_level(unsigned level) {
   if (level == 0 || level >= DML_FEATURE_LEVEL_5_1) return;

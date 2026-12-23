@@ -208,7 +208,7 @@ export const en = {
   gpuMissing: "GPU {number} (not found)",
   gpuSearching: "Looking for GPUs…",
   cpuFallback:
-    "The GPU stopped working, so the conversion is running on the CPU. Your settings are unchanged.",
+    "The GPU cannot be used, so the conversion is running on the CPU. Your settings are unchanged.",
   cpuFallbackAdvice:
     "The CPU is slower. If the audio breaks up, choose a longer chunk length. If this keeps happening, update the graphics driver and restart the computer.",
   retryGpu: "Try the GPU again",

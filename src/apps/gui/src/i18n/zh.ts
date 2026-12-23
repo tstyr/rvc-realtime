@@ -203,7 +203,7 @@ export const zh: Dict = {
   gpuAutomaticNow: "自动 ({name})",
   gpuMissing: "GPU {number} (未找到)",
   gpuSearching: "正在查找 GPU…",
-  cpuFallback: "GPU 无法继续工作,转换已改在 CPU 上进行。设置没有改变。",
+  cpuFallback: "无法使用 GPU,转换已改在 CPU 上进行。设置没有改变。",
   cpuFallbackAdvice: "CPU 较慢。如果声音断断续续,请增大分块长度。如果反复出现,请更新显卡驱动并重启电脑。",
   retryGpu: "再次尝试 GPU",
   serverDevices: "服务器电脑的设备",

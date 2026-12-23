@@ -206,7 +206,7 @@ export const ar: Dict = {
   gpuAutomaticNow: "تلقائي ({name})",
   gpuMissing: "GPU {number} (غير موجود)",
   gpuSearching: "جارٍ البحث عن وحدات GPU…",
-  cpuFallback: "توقفت وحدة GPU عن العمل، لذلك يستمر التحويل على CPU. لم تتغير إعداداتك.",
+  cpuFallback: "لا يمكن استخدام وحدة GPU، لذلك يعمل التحويل على CPU. لم تتغير إعداداتك.",
   cpuFallbackAdvice:
     "وحدة CPU أبطأ. إذا تقطع الصوت فاختر طول مقطع أكبر. وإذا تكرر ذلك فحدّث برنامج تشغيل الرسومات ثم أعد تشغيل الجهاز.",
   retryGpu: "إعادة تجربة GPU",

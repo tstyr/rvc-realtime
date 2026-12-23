@@ -209,7 +209,7 @@ export const ms: Dict = {
   gpuAutomaticNow: "Automatik ({name})",
   gpuMissing: "GPU {number} (tidak ditemui)",
   gpuSearching: "Mencari GPU…",
-  cpuFallback: "GPU berhenti berfungsi, jadi penukaran diteruskan pada CPU. Tetapan anda tidak berubah.",
+  cpuFallback: "GPU tidak dapat digunakan, jadi penukaran dijalankan pada CPU. Tetapan anda tidak berubah.",
   cpuFallbackAdvice:
     "CPU lebih perlahan. Jika audio terputus-putus, pilih panjang cebisan yang lebih besar. Jika kerap berlaku, kemas kini pemacu grafik dan mulakan semula komputer.",
   retryGpu: "Cuba GPU semula",

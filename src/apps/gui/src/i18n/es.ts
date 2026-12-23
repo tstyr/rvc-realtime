@@ -213,7 +213,7 @@ export const es: Dict = {
   gpuMissing: "GPU {number} (no encontrada)",
   gpuSearching: "Buscando GPU…",
   cpuFallback:
-    "La GPU ha dejado de funcionar, así que la conversión sigue en la CPU. Su configuración no ha cambiado.",
+    "No se puede usar la GPU, así que la conversión se realiza en la CPU. Su configuración no ha cambiado.",
   cpuFallbackAdvice:
     "La CPU es más lenta. Si el audio se entrecorta, elija una duración de bloque mayor. Si se repite, actualice el controlador gráfico y reinicie el equipo.",
   retryGpu: "Volver a probar la GPU",

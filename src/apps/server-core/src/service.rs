@@ -1252,7 +1252,22 @@ impl ServerCore {
     }
 
     fn gpus_found(&self, list: GpuList) {
-        // 一覧と初回の選択を同時に見せる (データの初期化と重なっても、選び忘れが起きないように)
+        // 一覧と初回の選択を同時に見せる (データの初期化と重なっても、選び忘れが起きないように)。
+        // バックエンドが変わらなければ generation を進めない (進めると、進行中のオフライン変換が「設定が変わった」と見なして止まる)
+        let first = first_run_backend(&list.adapters, &GlobalSettings::default().backend);
+        let mut d = self.shared.desired.lock().unwrap();
+        if d.first_run && d.global.backend != first {
+            drop(d);
+            self.choose_first_backend(list);
+        } else {
+            d.first_run = false;
+            *self.shared.gpus.lock().unwrap() = Some(list);
+        }
+        self.shared.gpus_cv.notify_all();
+        self.shared.status.lock().unwrap().revision += 1;
+    }
+
+    fn choose_first_backend(&self, list: GpuList) {
         let _ = self.change(|d| {
             *self.shared.gpus.lock().unwrap() = Some(list);
             // 調べている間に利用者がバックエンドを選んでいたら、触らない
@@ -1266,8 +1281,6 @@ impl ServerCore {
             }
             Ok(())
         });
-        self.shared.gpus_cv.notify_all();
-        self.shared.status.lock().unwrap().revision += 1;
     }
 
     /// GPU の一覧 (None: このビルドには無い)。
@@ -3130,7 +3143,10 @@ impl Worker {
     /// CPU でも起きる失敗 (モデル、index、話者、共用モデル、引数) では false。`converting`: 構築ではなく変換の失敗。
     fn gpu_failed(&mut self, backend: &str, e: &ServerCoreError, converting: bool) -> bool {
         let retry = e.code == "gpu" || (converting && e.code == "engine");
-        if backend == "cpu" || !(retry || e.code == "unsupported") {
+        // DirectML は OS の部品なので、使えなければ CPU で続ける。TensorRT と Metal は利用者が用意して選ぶものなので、
+        // 足りないことを従来どおりエラーで伝える
+        let missing = backend == "directml" && e.code == "unsupported";
+        if backend == "cpu" || !(retry || missing) {
             return false;
         }
         self.engine = None;

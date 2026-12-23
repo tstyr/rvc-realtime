@@ -206,7 +206,7 @@ export const ja: Dict = {
   gpuAutomaticNow: "自動 ({name})",
   gpuMissing: "GPU {number} (見つかりません)",
   gpuSearching: "GPU を調べています…",
-  cpuFallback: "GPU が使えなくなったため、CPU で変換を続けています。設定は変えていません。",
+  cpuFallback: "GPU を使えないため、CPU で変換を続けています。設定は変えていません。",
   cpuFallbackAdvice:
     "CPU の変換は GPU より遅くなります。音が途切れるときは、チャンク長を長くしてください。何度も起きるときは、グラフィックドライバを更新して PC を再起動してください。",
   retryGpu: "GPU をもう一度試す",

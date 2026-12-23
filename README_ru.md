@@ -34,7 +34,7 @@ v3 написана заново. Она несовместима с настр�
 
 | OS | Бэкенды | Требования |
 |---|---|---|
-| Windows 10 / 11 (x64) | CPU, DirectML | AVX2. Для DirectML нужен GPU с поддержкой Direct3D 12 (любого производителя). Также нужен DirectML с уровнем функций 5.1 (есть в Windows 11 24H2); с более старым DirectML приложение работает на CPU |
+| Windows 10 / 11 (x64) | CPU, DirectML | AVX2. Для DirectML нужен GPU с поддержкой Direct3D 12 (любого производителя). Также нужен DirectML с уровнем функций 5.1 (проверено на Windows сборки 26100 и новее); с более старым DirectML приложение работает на CPU |
 | macOS 14 или новее | Metal | Apple silicon |
 | Linux (x86-64) | CPU, TensorRT | AVX2, glibc 2.39 или новее, ALSA. Для TensorRT нужны GPU и драйвер NVIDIA |
 

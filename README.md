@@ -44,7 +44,7 @@ v3 は作り直した版です。v2 までの設定、データ、API との互�
 
 | OS | バックエンド | 動作条件 |
 |---|---|---|
-| Windows 10 / 11 (x64) | CPU、DirectML | AVX2。DirectML は Direct3D 12 対応の GPU (メーカーは問いません)。Windows に入っている DirectML が機能レベル 5.1 未満だと GPU は使えず、CPU で動きます (Windows 11 24H2 は対応) |
+| Windows 10 / 11 (x64) | CPU、DirectML | AVX2。DirectML は Direct3D 12 対応の GPU (メーカーは問いません)。Windows に入っている DirectML が機能レベル 5.1 未満だと GPU は使えず、CPU で動きます (build 26100 以降で動作を確認) |
 | macOS 14 以降 | Metal | Apple シリコン |
 | Linux (x86-64) | CPU、TensorRT | AVX2、glibc 2.39 以降、ALSA。TensorRT は NVIDIA の GPU とドライバ |
 
@@ -137,8 +137,8 @@ v3 は作り直した版です。v2 までの設定、データ、API との互�
 
 「詳細メニュー」→「詳細設定」でバックエンドを選びます。その配布物で使えるものだけが出ます。
 
-- **Windows (DirectML)** は、初めて起動したときに自動で選ばれます。NVIDIA と AMD の GPU に対応し、Windows 11 24H2 以降なら
-  追加の準備は要りません。それより前の Windows では、OS に入っている DirectML が古くて GPU を使えないことがあります。
+- **Windows (DirectML)** は、初めて起動したときに自動で選ばれます。NVIDIA と AMD の GPU に対応します。Windows の build 26100 (Windows 11 24H2 の世代)
+  以降なら、追加の準備は要りません。それより前の Windows では、OS に入っている DirectML が古くて GPU を使えないことがあります。
   GPU が使えない PC や、専用メモリが約 2 GB に満たない PC では CPU が選ばれます。
   GPU が複数あるときは、「詳細設定」の「GPU」で選べます。以前の版から使っている場合、設定は変わりません。CPU のままなら、
   バックエンドで `directml` を選んでください。

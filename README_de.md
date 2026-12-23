@@ -34,7 +34,7 @@ Modelle, die mit einem anderen Merkmalsextraktor trainiert wurden, etwa einem ja
 
 | OS | Backends | Voraussetzungen |
 |---|---|---|
-| Windows 10 / 11 (x64) | CPU, DirectML | AVX2. DirectML benötigt eine Direct3D-12-fähige GPU (beliebiger Hersteller). Nötig ist auch DirectML-Funktionsebene 5.1 (in Windows 11 24H2 enthalten); mit älterem DirectML läuft die App auf der CPU |
+| Windows 10 / 11 (x64) | CPU, DirectML | AVX2. DirectML benötigt eine Direct3D-12-fähige GPU (beliebiger Hersteller). Nötig ist auch DirectML-Funktionsebene 5.1 (bestätigt ab Windows-Build 26100); mit älterem DirectML läuft die App auf der CPU |
 | macOS 14 oder neuer | Metal | Apple Silicon |
 | Linux (x86-64) | CPU, TensorRT | AVX2, glibc 2.39 oder neuer, ALSA. TensorRT benötigt eine NVIDIA-GPU samt Treiber |
 

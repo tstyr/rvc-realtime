@@ -209,7 +209,7 @@ export const la: Dict = {
   gpuAutomaticNow: "Sponte ({name})",
   gpuMissing: "GPU {number} (non inventa)",
   gpuSearching: "GPU quaeruntur…",
-  cpuFallback: "GPU operari desiit; conversio in CPU pergit. Optiones tuae non mutatae sunt.",
+  cpuFallback: "GPU adhiberi non potest; conversio in CPU fit. Optiones tuae non mutatae sunt.",
   cpuFallbackAdvice:
     "CPU tardior est. Si sonus interrumpitur, longitudinem segmenti auge. Si iterum accidit, programma graphicum renova et computatrum rursus incipe.",
   retryGpu: "GPU iterum tempta",

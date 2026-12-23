@@ -213,7 +213,7 @@ export const de: Dict = {
   gpuMissing: "GPU {number} (nicht gefunden)",
   gpuSearching: "GPUs werden gesucht…",
   cpuFallback:
-    "Die GPU ist ausgefallen, deshalb läuft die Umwandlung auf der CPU weiter. Ihre Einstellungen wurden nicht geändert.",
+    "Die GPU kann nicht verwendet werden, deshalb läuft die Umwandlung auf der CPU. Ihre Einstellungen wurden nicht geändert.",
   cpuFallbackAdvice:
     "Die CPU ist langsamer. Wenn der Ton aussetzt, wählen Sie eine größere Chunk-Länge. Tritt das wiederholt auf, aktualisieren Sie den Grafiktreiber und starten Sie den Rechner neu.",
   retryGpu: "GPU erneut versuchen",

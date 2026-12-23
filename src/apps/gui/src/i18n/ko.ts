@@ -206,7 +206,7 @@ export const ko: Dict = {
   gpuAutomaticNow: "자동 ({name})",
   gpuMissing: "GPU {number} (찾을 수 없음)",
   gpuSearching: "GPU를 찾는 중…",
-  cpuFallback: "GPU를 사용할 수 없게 되어 CPU로 변환을 계속하고 있습니다. 설정은 바뀌지 않았습니다.",
+  cpuFallback: "GPU를 사용할 수 없어 CPU로 변환하고 있습니다. 설정은 바뀌지 않았습니다.",
   cpuFallbackAdvice:
     "CPU는 더 느립니다. 소리가 끊기면 청크 길이를 늘리세요. 계속 발생하면 그래픽 드라이버를 업데이트하고 컴퓨터를 다시 시작하세요.",
   retryGpu: "GPU 다시 시도",
