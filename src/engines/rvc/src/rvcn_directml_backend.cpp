@@ -143,137 +143,158 @@ bool rvcn_directml_copy_features(const void* self, int64_t window_start, rvcn_fe
   return true;
 }
 
+namespace {
+// One attempt.  weights: 0 = the choice of dml::Device, > 0 = from the UPLOAD heap, < 0 = through a DEFAULT copy;
+// used_upload tells which one this attempt used (valid as soon as the device exists).
+int create_once(const rvcn_backend_params* p, rvcn_backend_instance* out, int weights, bool& used_upload) {
+  const double t0 = dml::qpc_ms();
+  dml::Tune::gemm_hubert = true;
+  dml::Tune::gemm_synth = false;
+  auto b = std::make_unique<DirectmlBackend>();
+  PipelineOptions po;
+  po.window_samples = p->window_samples;
+  po.block_samples = p->block_samples;
+  po.skip_head = p->skip_head_frames;
+  po.f0_mode = p->f0_mode == RVCN_F0_FULL ? F0Mode::Full : F0Mode::Rolling;
+  po.speaker = p->speaker;
+  po.pitch = p->pitch_semitones;
+  if (p->seed) po.seed = p->seed;
+  b->dev = std::make_unique<dml::Device>(std::string(), p->device);
+  if (weights) b->dev->weights_from_upload = weights > 0;
+  used_upload = b->dev->weights_from_upload;
+  const double t_dev = dml::qpc_ms();
+  const bool with_index = p->index_path && *p->index_path;
+  std::shared_ptr<FeatureIndex> index;
+  if (with_index) index = std::make_shared<FeatureIndex>(p->index_path);
+  // graph parts that do not depend on the voice model: from the previous stream when file and length are the same
+  const std::string hkey = file_fingerprint(p->hubert_path) + "|" + std::to_string(po.window_samples) + "|gemm";
+  int f0_samples = po.window_samples;  // same rule as the pipeline
+  if (po.f0_mode != F0Mode::Full) f0_samples = std::min(f0_samples, 5120 * ((po.block_samples + 800 - 1) / 5120 + 1) - 160);
+  const std::string rkey = p->rmvpe_path ? file_fingerprint(p->rmvpe_path) + "|" + std::to_string(f0_samples) : "";
+  dml::GraphParts parts;
+  {
+    std::lock_guard<std::mutex> lock(g_parts.m);
+    if (g_parts.hubert && g_parts.hubert_key == hkey) parts.hubert = g_parts.hubert;
+    if (g_parts.rmvpe && !rkey.empty() && g_parts.rmvpe_key == rkey) parts.rmvpe = g_parts.rmvpe;
+  }
+  const bool kept_hubert = parts.hubert != nullptr, kept_rmvpe = parts.rmvpe != nullptr;
+  double ms_hubert_part = 0;
+  if (!parts.hubert) {
+    const double t = dml::qpc_ms();
+    parts.hubert = dml::make_hubert_part(p->hubert_path, po.window_samples, true);
+    ms_hubert_part = dml::qpc_ms() - t;
+    std::lock_guard<std::mutex> lock(g_parts.m);
+    g_parts.hubert = parts.hubert;
+    g_parts.hubert_key = hkey;
+  }
+  b->sp = std::make_unique<dml::DmlSinglePipeline>(p->synth_path, p->hubert_path, p->rmvpe_path ? p->rmvpe_path : "", po, b->pool, false, with_index, false, nullptr, &parts);
+  dml::DmlSinglePipeline& sp = *b->sp;
+  if (auto made = sp.take_rmvpe_part()) {  // the pipeline had to build the RMVPE part (a model with F0): keep it
+    std::lock_guard<std::mutex> lock(g_parts.m);
+    g_parts.rmvpe = std::move(made);
+    g_parts.rmvpe_key = rkey;
+  }
+  parts = dml::GraphParts();
+  if (po.speaker < 0 || po.speaker >= sp.n_speakers) throw std::runtime_error("speaker id out of range for this model");
+  const double t_graph = dml::qpc_ms();
+  double ms_emit[3] = {0, 0, 0};  // IR -> DirectML operators, per graph (g, g_h, g_c)
+  double ms_emit_consts[3] = {0, 0, 0};
+  const auto make_runner = [&](dml::Graph& graph, int slot) {
+    const double t = dml::qpc_ms();
+    dml::Emitted emitted(b->dev->dml, graph, false);
+    ms_emit[slot] = dml::qpc_ms() - t;
+    ms_emit_consts[slot] = emitted.ms_consts;
+    // The emitted descriptors and weights own what the runner needs. Reclaim
+    // this graph's duplicates before starting the D3D12 allocations.
+    std::vector<float>().swap(graph.cdata);
+    std::vector<dml::Node>().swap(graph.nodes);
+    return std::make_unique<dml::Runner>(*b->dev, emitted);
+  };
+  if (!with_index || sp.has_f0) {
+    b->runner = make_runner(sp.g, 0);
+  }
+  if (with_index) {
+    b->runner_h = make_runner(sp.g_h, 1);
+    b->runner_c = make_runner(sp.g_c, 2);
+    out->index_loaded = 1;
+    out->index_vectors = int64_t(index->ntotal);
+    out->index_lists = int64_t(index->nlist);
+    out->index_bytes = int64_t(index->memory_bytes());
+    out->index_load_ms = index->load_ms;
+    sp.set_index(std::move(index));
+    sp.mixer.ratio = p->index_ratio;
+    sp.mixer.protect = p->protect;
+    out->index_queries = sp.mixer.queries();
+  }
+  out->set_index = d_set_index;
+  const double t_run = dml::qpc_ms();
+  sp.release_graph();
+  b->be = std::make_unique<dml::DmlSingle>(*b->dev, b->runner.get(), b->runner_h.get(), b->runner_c.get(), sp, false, with_index);
+  {  // first call the plain way, then (single graph only) record the command list once and replay it from now on
+    std::vector<float> win(size_t(po.window_samples), 0.f), tmp(size_t(sp.out_samples));
+    sp.process_window(*b->be, win.data(), tmp.data());
+    b->be->reset_state();
+    if (!with_index) {
+      b->be->prerecord = b->be->record_once = true;
+      b->be->prepare();
+    }
+    for (int i = 0; i < 2; ++i) sp.process_window(*b->be, win.data(), tmp.data());
+    b->be->reset_state();
+    sp.reseed();
+  }
+  if (std::getenv("RVCN_BUILD_TRACE")) {
+    std::fprintf(stderr, "[rvcn build] directml total %.0f ms | device %.0f | weights+graph: hubert %.0f (part built: %.0f) rmvpe %.0f synth %.0f | index load %.0f | runners %.0f | warm-up (3 runs) %.0f | kept parts used:%s%s\n",
+                 dml::qpc_ms() - t0, t_dev - t0, sp.build_ms[0] + ms_hubert_part, ms_hubert_part, sp.build_ms[1], sp.build_ms[2], with_index ? out->index_load_ms : 0.0,
+                 t_run - t_graph, dml::qpc_ms() - t_run, kept_hubert ? " hubert" : "", kept_rmvpe && sp.has_f0 ? " rmvpe" : "");
+    {
+      std::lock_guard<std::mutex> lock(g_parts.m);
+      std::fprintf(stderr, "[rvcn build]   graph parts kept in memory: hubert %.0f MiB, rmvpe %.0f MiB\n", g_parts.hubert ? double(g_parts.hubert->bytes()) / 1048576.0 : 0.0,
+                   g_parts.rmvpe ? double(g_parts.rmvpe->bytes()) / 1048576.0 : 0.0);
+    }
+    const char* names[3] = {with_index ? "rmvpe+f0" : "single", "hubert", "synth"};
+    dml::Runner* rs[3] = {b->runner.get(), b->runner_h.get(), b->runner_c.get()};
+    for (int i = 0; i < 3; ++i)
+      if (rs[i])
+        std::fprintf(stderr, "[rvcn build]   graph %-9s emit %.0f (constants %.0f, operators %.0f) compile %.0f init(upload constants) %.0f ms\n", names[i], ms_emit[i],
+                     ms_emit_consts[i], ms_emit[i] - ms_emit_consts[i], rs[i]->ms_compile, rs[i]->ms_init);
+  }
+  out->sample_rate = sp.sr;
+  out->out_samples = sp.out_samples;
+  out->frames = sp.T;
+  out->has_f0 = sp.has_f0 ? 1 : 0;
+  out->n_speakers = sp.n_speakers;
+  out->samples_per_frame = sp.sr / 100;
+  out->speaker_needs_rebuild = 1;
+  out->build_ms = dml::qpc_ms() - t0;
+  std::snprintf(out->description, sizeof out->description, "directml (%s) %s gemm-hubert fp32%s",
+                b->dev->adapter_name.c_str(), with_index ? (sp.has_f0 ? "3-graphs+cpu-index" : "2-graphs+cpu-index") : "single-graph record-once", p->precision == RVCN_PRECISION_FP16 ? " (fp16 requested: not offered by this form, running fp32)" : "");
+  out->process_window = d_process;
+  out->reset = d_reset;
+  out->set_pitch = d_set_pitch;
+  out->set_speaker = d_set_speaker;
+  out->destroy = d_destroy;
+  out->self = b.release();
+  return int(RVCN_OK);
+}
+}  // namespace
+
 extern "C" int rvcn_directml_create(const rvcn_backend_params* p, rvcn_backend_instance* out, char* err, size_t errn) {
   if (!p || !out || p->struct_size != sizeof(rvcn_backend_params)) {
     std::snprintf(err, errn, "rvcn_directml_create: interface mismatch");
     return RVCN_ERR_ARG;
   }
   return guarded(RVCN_ERR_LOAD, err, errn, [&] {
-    const double t0 = dml::qpc_ms();
-    dml::Tune::gemm_hubert = true;
-    dml::Tune::gemm_synth = false;
-    auto b = std::make_unique<DirectmlBackend>();
-    PipelineOptions po;
-    po.window_samples = p->window_samples;
-    po.block_samples = p->block_samples;
-    po.skip_head = p->skip_head_frames;
-    po.f0_mode = p->f0_mode == RVCN_F0_FULL ? F0Mode::Full : F0Mode::Rolling;
-    po.speaker = p->speaker;
-    po.pitch = p->pitch_semitones;
-    if (p->seed) po.seed = p->seed;
-    b->dev = std::make_unique<dml::Device>(std::string(), p->device);
-    const double t_dev = dml::qpc_ms();
-    const bool with_index = p->index_path && *p->index_path;
-    std::shared_ptr<FeatureIndex> index;
-    if (with_index) index = std::make_shared<FeatureIndex>(p->index_path);
-    // graph parts that do not depend on the voice model: from the previous stream when file and length are the same
-    const std::string hkey = file_fingerprint(p->hubert_path) + "|" + std::to_string(po.window_samples) + "|gemm";
-    int f0_samples = po.window_samples;  // same rule as the pipeline
-    if (po.f0_mode != F0Mode::Full) f0_samples = std::min(f0_samples, 5120 * ((po.block_samples + 800 - 1) / 5120 + 1) - 160);
-    const std::string rkey = p->rmvpe_path ? file_fingerprint(p->rmvpe_path) + "|" + std::to_string(f0_samples) : "";
-    dml::GraphParts parts;
-    {
-      std::lock_guard<std::mutex> lock(g_parts.m);
-      if (g_parts.hubert && g_parts.hubert_key == hkey) parts.hubert = g_parts.hubert;
-      if (g_parts.rmvpe && !rkey.empty() && g_parts.rmvpe_key == rkey) parts.rmvpe = g_parts.rmvpe;
+    bool upload = false;
+    const rvcn_backend_instance blank = *out;
+    try {
+      return create_once(p, out, 0, upload);
+    } catch (const dml::DeviceRemoved& first) {
+      // Some drivers drop the device when the initializer reads the weights from an UPLOAD heap.  Everything of the
+      // first attempt is released by now, so the other way can be tried once on a new device.
+      if (!upload) throw;
+      std::fprintf(stderr, "[rvcn] %s; retrying with the weights copied to video memory\n", first.what());
     }
-    const bool kept_hubert = parts.hubert != nullptr, kept_rmvpe = parts.rmvpe != nullptr;
-    double ms_hubert_part = 0;
-    if (!parts.hubert) {
-      const double t = dml::qpc_ms();
-      parts.hubert = dml::make_hubert_part(p->hubert_path, po.window_samples, true);
-      ms_hubert_part = dml::qpc_ms() - t;
-      std::lock_guard<std::mutex> lock(g_parts.m);
-      g_parts.hubert = parts.hubert;
-      g_parts.hubert_key = hkey;
-    }
-    b->sp = std::make_unique<dml::DmlSinglePipeline>(p->synth_path, p->hubert_path, p->rmvpe_path ? p->rmvpe_path : "", po, b->pool, false, with_index, false, nullptr, &parts);
-    dml::DmlSinglePipeline& sp = *b->sp;
-    if (auto made = sp.take_rmvpe_part()) {  // the pipeline had to build the RMVPE part (a model with F0): keep it
-      std::lock_guard<std::mutex> lock(g_parts.m);
-      g_parts.rmvpe = std::move(made);
-      g_parts.rmvpe_key = rkey;
-    }
-    parts = dml::GraphParts();
-    if (po.speaker < 0 || po.speaker >= sp.n_speakers) throw std::runtime_error("speaker id out of range for this model");
-    const double t_graph = dml::qpc_ms();
-    double ms_emit[3] = {0, 0, 0};  // IR -> DirectML operators, per graph (g, g_h, g_c)
-    double ms_emit_consts[3] = {0, 0, 0};
-    const auto make_runner = [&](dml::Graph& graph, int slot) {
-      const double t = dml::qpc_ms();
-      dml::Emitted emitted(b->dev->dml, graph, false);
-      ms_emit[slot] = dml::qpc_ms() - t;
-      ms_emit_consts[slot] = emitted.ms_consts;
-      // The emitted descriptors and weights own what the runner needs. Reclaim
-      // this graph's duplicates before starting the D3D12 allocations.
-      std::vector<float>().swap(graph.cdata);
-      std::vector<dml::Node>().swap(graph.nodes);
-      return std::make_unique<dml::Runner>(*b->dev, emitted);
-    };
-    if (!with_index || sp.has_f0) {
-      b->runner = make_runner(sp.g, 0);
-    }
-    if (with_index) {
-      b->runner_h = make_runner(sp.g_h, 1);
-      b->runner_c = make_runner(sp.g_c, 2);
-      out->index_loaded = 1;
-      out->index_vectors = int64_t(index->ntotal);
-      out->index_lists = int64_t(index->nlist);
-      out->index_bytes = int64_t(index->memory_bytes());
-      out->index_load_ms = index->load_ms;
-      sp.set_index(std::move(index));
-      sp.mixer.ratio = p->index_ratio;
-      sp.mixer.protect = p->protect;
-      out->index_queries = sp.mixer.queries();
-    }
-    out->set_index = d_set_index;
-    const double t_run = dml::qpc_ms();
-    sp.release_graph();
-    b->be = std::make_unique<dml::DmlSingle>(*b->dev, b->runner.get(), b->runner_h.get(), b->runner_c.get(), sp, false, with_index);
-    {  // first call the plain way, then (single graph only) record the command list once and replay it from now on
-      std::vector<float> win(size_t(po.window_samples), 0.f), tmp(size_t(sp.out_samples));
-      sp.process_window(*b->be, win.data(), tmp.data());
-      b->be->reset_state();
-      if (!with_index) {
-        b->be->prerecord = b->be->record_once = true;
-        b->be->prepare();
-      }
-      for (int i = 0; i < 2; ++i) sp.process_window(*b->be, win.data(), tmp.data());
-      b->be->reset_state();
-      sp.reseed();
-    }
-    if (std::getenv("RVCN_BUILD_TRACE")) {
-      std::fprintf(stderr, "[rvcn build] directml total %.0f ms | device %.0f | weights+graph: hubert %.0f (part built: %.0f) rmvpe %.0f synth %.0f | index load %.0f | runners %.0f | warm-up (3 runs) %.0f | kept parts used:%s%s\n",
-                   dml::qpc_ms() - t0, t_dev - t0, sp.build_ms[0] + ms_hubert_part, ms_hubert_part, sp.build_ms[1], sp.build_ms[2], with_index ? out->index_load_ms : 0.0,
-                   t_run - t_graph, dml::qpc_ms() - t_run, kept_hubert ? " hubert" : "", kept_rmvpe && sp.has_f0 ? " rmvpe" : "");
-      {
-        std::lock_guard<std::mutex> lock(g_parts.m);
-        std::fprintf(stderr, "[rvcn build]   graph parts kept in memory: hubert %.0f MiB, rmvpe %.0f MiB\n", g_parts.hubert ? double(g_parts.hubert->bytes()) / 1048576.0 : 0.0,
-                     g_parts.rmvpe ? double(g_parts.rmvpe->bytes()) / 1048576.0 : 0.0);
-      }
-      const char* names[3] = {with_index ? "rmvpe+f0" : "single", "hubert", "synth"};
-      dml::Runner* rs[3] = {b->runner.get(), b->runner_h.get(), b->runner_c.get()};
-      for (int i = 0; i < 3; ++i)
-        if (rs[i])
-          std::fprintf(stderr, "[rvcn build]   graph %-9s emit %.0f (constants %.0f, operators %.0f) compile %.0f init(upload constants) %.0f ms\n", names[i], ms_emit[i],
-                       ms_emit_consts[i], ms_emit[i] - ms_emit_consts[i], rs[i]->ms_compile, rs[i]->ms_init);
-    }
-    out->sample_rate = sp.sr;
-    out->out_samples = sp.out_samples;
-    out->frames = sp.T;
-    out->has_f0 = sp.has_f0 ? 1 : 0;
-    out->n_speakers = sp.n_speakers;
-    out->samples_per_frame = sp.sr / 100;
-    out->speaker_needs_rebuild = 1;
-    out->build_ms = dml::qpc_ms() - t0;
-    std::snprintf(out->description, sizeof out->description, "directml (%s) %s gemm-hubert fp32%s",
-                  b->dev->adapter_name.c_str(), with_index ? (sp.has_f0 ? "3-graphs+cpu-index" : "2-graphs+cpu-index") : "single-graph record-once", p->precision == RVCN_PRECISION_FP16 ? " (fp16 requested: not offered by this form, running fp32)" : "");
-    out->process_window = d_process;
-    out->reset = d_reset;
-    out->set_pitch = d_set_pitch;
-    out->set_speaker = d_set_speaker;
-    out->destroy = d_destroy;
-    out->self = b.release();
-    return int(RVCN_OK);
+    *out = blank;
+    return create_once(p, out, -1, upload);
   });
 }

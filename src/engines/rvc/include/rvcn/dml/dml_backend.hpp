@@ -6,8 +6,10 @@
 // No ONNX, no ONNX Runtime.  Clean-room; written against DirectML.h (microsoft/DirectX-Headers, MIT).
 #pragma once
 #include <immintrin.h>
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <stdexcept>
@@ -25,6 +27,10 @@ inline void chk(HRESULT hr, const char* what) {
     throw std::runtime_error(b);
   }
 }
+// The GPU stopped accepting work from this device.  The device object is useless afterwards; a new one has to be made.
+struct DeviceRemoved : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
 template <class T>
 void release(T*& p) {
   if (p) p->Release();
@@ -69,7 +75,12 @@ struct Device {
   IDMLDevice1* dml = nullptr;
   IDMLCommandRecorder* recorder = nullptr;
   std::string adapter_name, dll_path;
-  unsigned max_feature_level = 0;
+  unsigned max_feature_level = 0, vendor_id = 0;
+  // How the weights reach DirectML's persistent resource (docs/adr/directml-initialization-memory.md):
+  //   true : the initializer reads them from an UPLOAD heap (no second copy in video memory)
+  //   false: they are copied to a DEFAULT heap first, through a small staging buffer
+  bool weights_from_upload = false;
+  static constexpr unsigned kVendorAmd = 0x1002;
   double dedicated_mib = 0;
   IDXGIAdapter3* adapter3 = nullptr;
 
@@ -119,6 +130,7 @@ struct Device {
                                                    __uuidof(ID3D12Device), nullptr))) continue;
         adapter_name = name;
         dedicated_mib = double(d.DedicatedVideoMemory) / 1048576.0;
+        vendor_id = d.VendorId;
         return candidate;
       }
       return {};
@@ -129,6 +141,11 @@ struct Device {
       if (index >= 0) throw std::runtime_error("no hardware DXGI adapter with index " + std::to_string(index));
       if (automatic) throw std::runtime_error("no compatible D3D12 hardware adapter");
       throw std::runtime_error("no DXGI adapter matches '" + adapter + "'");
+    }
+    weights_from_upload = vendor_id == kVendorAmd;
+    if (const char* mode = std::getenv("RVCN_DML_WEIGHTS")) {  // diagnosis: "upload" or "copy"
+      if (!std::strcmp(mode, "upload")) weights_from_upload = true;
+      if (!std::strcmp(mode, "copy")) weights_from_upload = false;
     }
     chk(D3D12CreateDevice(pick.get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&d3d)), "D3D12CreateDevice");
     pick->QueryInterface(IID_PPV_ARGS(&adapter3));
@@ -173,6 +190,22 @@ struct Device {
     release(d3d);
   }
 
+  // Throws DeviceRemoved, naming the reason, if the GPU dropped this device.  D3D12 reports the loss through whatever
+  // call comes next (often an unrelated one), so this is asked right after every submission and wait.
+  void check_alive(const char* during) const {
+    const HRESULT hr = d3d->GetDeviceRemovedReason();
+    if (SUCCEEDED(hr)) return;
+    const char* why = hr == DXGI_ERROR_DEVICE_HUNG ? "the GPU stopped responding" :
+                      hr == DXGI_ERROR_DEVICE_RESET ? "the GPU was reset" :
+                      hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR ? "the graphics driver failed" :
+                      hr == DXGI_ERROR_INVALID_CALL ? "the graphics driver rejected a command" :
+                      hr == DXGI_ERROR_DEVICE_REMOVED ? "the GPU was removed or its driver was updated" : "unknown reason";
+    char b[400];
+    std::snprintf(b, sizeof b, "DirectML (%s): GPU device lost during %s: %s (HRESULT 0x%08lx)", adapter_name.c_str(),
+                  during, why, static_cast<unsigned long>(hr));
+    throw DeviceRemoved(b);
+  }
+
   ID3D12Resource* buffer(UINT64 size, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_FLAGS flags,
                          D3D12_RESOURCE_STATES state, const char* purpose) {
     D3D12_HEAP_PROPERTIES hp{};
@@ -189,6 +222,7 @@ struct Device {
     ID3D12Resource* r = nullptr;
     const HRESULT hr = d3d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, state, nullptr, IID_PPV_ARGS(&r));
     if (FAILED(hr)) {
+      check_alive(purpose);
       const char* heap_name = heap == D3D12_HEAP_TYPE_DEFAULT ? "default" :
                               heap == D3D12_HEAP_TYPE_UPLOAD ? "upload" : "readback";
       DXGI_QUERY_VIDEO_MEMORY_INFO local{};
@@ -229,6 +263,7 @@ struct Device {
     ++fence_value;
     chk(queue->Signal(fence, fence_value), "Signal");
     slot_fence_[cur_] = fence_value;
+    check_alive("command submission");
     rotate();
     return fence_value;
   }
@@ -279,7 +314,7 @@ struct Device {
       chk(fence->SetEventOnCompletion(value, event), "SetEventOnCompletion");
       WaitForSingleObject(event, INFINITE);
     }
-    if (fence->GetCompletedValue() == UINT64_MAX) chk(d3d->GetDeviceRemovedReason(), "device removed");
+    if (fence->GetCompletedValue() == UINT64_MAX) check_alive("GPU execution");
     chk(dml->GetDeviceRemovedReason(), "DirectML device removed");
   }
 
@@ -710,7 +745,25 @@ class Runner {
       dv.submit_wait();
     }
     ComOwner<ID3D12Resource> owned;
-    if (!g.blob.empty()) {
+    if (!g.blob.empty() && !dv.weights_from_upload) {
+      // A staging buffer of a fixed size keeps the extra main memory small; the DEFAULT copy lives until the
+      // initializer has finished.
+      const UINT64 piece = std::min(UINT64(64) << 20, const_bytes);
+      owned.reset(dv.buffer(const_bytes, D3D12_HEAP_TYPE_DEFAULT, UA, D3D12_RESOURCE_STATE_COPY_DEST, "owned weights"));
+      ComOwner<ID3D12Resource> staging(dv.buffer(piece, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE,
+                                                 D3D12_RESOURCE_STATE_GENERIC_READ, "owned weights staging"));
+      void* p = nullptr;
+      chk(staging->Map(0, nullptr, &p), "Map(constants)");
+      for (UINT64 at = 0; at < const_bytes; at += piece) {
+        const UINT64 n = std::min(piece, const_bytes - at);
+        std::memcpy(p, g.blob.data() + at, size_t(n));
+        dv.list->CopyBufferRegion(owned.get(), at, staging.get(), 0, n);
+        if (at + n == const_bytes) dv.transition(owned.get(), D3D12_RESOURCE_STATE_COPY_DEST, S_UA);
+        dv.submit_wait();
+      }
+      staging->Unmap(0, nullptr);
+      std::vector<uint8_t>().swap(g.blob);
+    } else if (!g.blob.empty()) {
       // DML permits UPLOAD resources for owned tensors during initialization.
       // The initializer copies them into its persistent resource before the fence.
       owned.reset(dv.buffer(const_bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE,
