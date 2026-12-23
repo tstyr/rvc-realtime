@@ -2,6 +2,8 @@
 
 このリポジトリでは、Windows 11 と Radeon RX 7600 で、手持ちの RVC モデルを使うリアルタイム音声変換を検証しています。VCClient v3 の DirectML は移行候補です。モデル互換性と音質、遅延、長時間の安定性を現用環境と比較して採否を決めます。
 
+NVIDIA の GPU では、GeForce GTX 1070 で DirectML の変換を確認しました。GPU の自動選択と、失敗したときの CPU への切り替えも GTX 1070 で確認したもので、Radeon ではまだ試していません。
+
 - [Windows でのビルドと起動](docs/development.md)
 - [ハードウェアと検証状況](docs/hardware-support.md)
 - [モデル互換性](docs/compatibility.md)

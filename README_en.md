@@ -200,6 +200,10 @@ Choose the backend in "More options" → "Advanced settings". Only the backends 
 
 Changing a setting rebuilds the engine for the GPU, which can take a few seconds.
 
+If the GPU stops working during a conversion, the conversion continues on the CPU and the screen shows the reason. Your
+settings stay as they are; the GPU is tried again when you press "Try the GPU again" or start the next conversion. If it
+keeps happening, see [Troubleshooting](docs/troubleshooting.md#gpu-の初期化または起動に失敗する) (Japanese).
+
 ### Using it from a browser on another device
 
 Set the mode of the "Input / output" card to "Network" to convert with the microphone and speakers of the browser
