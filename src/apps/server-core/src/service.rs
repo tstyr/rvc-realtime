@@ -386,7 +386,16 @@ struct Persisted {
 /// JSON として読めないファイルは、次の保存で上書きする前に settings.json.bad へ複製する。
 fn load_persisted(data_dir: &Path) -> Persisted {
     let path = data_dir.join("settings.json");
-    let bytes = match std::fs::read(&path) {
+    // ウイルス対策ソフトや同期ソフトが開いている間だけ読めないことがある。既定値で起動すると、次の保存で設定を失う
+    let mut read = std::fs::read(&path);
+    for _ in 0..10 {
+        if !matches!(&read, Err(e) if e.kind() != std::io::ErrorKind::NotFound) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        read = std::fs::read(&path);
+    }
+    let bytes = match read {
         Ok(bytes) => bytes,
         Err(e) => {
             if e.kind() != std::io::ErrorKind::NotFound {
@@ -396,8 +405,8 @@ fn load_persisted(data_dir: &Path) -> Persisted {
         }
     };
     let Ok(serde_json::Value::Object(mut stored)) = serde_json::from_slice(&bytes) else {
-        match std::fs::copy(&path, data_dir.join("settings.json.bad")) {
-            Ok(_) => log_warn!(
+        match write_atomic(&data_dir.join("settings.json.bad"), &bytes) {
+            Ok(()) => log_warn!(
                 "settings",
                 "settings.json is not a JSON object; using defaults (copied to settings.json.bad)"
             ),

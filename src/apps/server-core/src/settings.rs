@@ -356,7 +356,7 @@ pub(crate) struct Ignored {
 }
 
 /// ディスク上の設定 (settings.json / meta.json) を寛容に読む。版が変わって項目が増減しても、ほかの設定は残す。
-/// 項目名の一覧は既定値を JSON にしたものから得る。既定値に 1 項目ずつ重ね、型か範囲が合わない項目だけを捨てるので、
+/// 項目名の一覧は既定値を JSON にしたものから得る。全体が正しくなければ既定値に 1 項目ずつ重ね、型か範囲が合わない項目だけを捨てるので、
 /// 結果は必ず `valid` を満たす。API の入力には使わない (`patched` と `split_patch` は厳密なまま)。
 pub(crate) fn lenient<T: Serialize + DeserializeOwned + Default>(
     stored: &Value,
@@ -371,22 +371,34 @@ pub(crate) fn lenient<T: Serialize + DeserializeOwned + Default>(
     let Ok(mut merged) = serde_json::to_value(T::default()) else {
         return T::default();
     };
-    for (key, value) in stored {
-        let path = if name.is_empty() {
-            key.clone()
+    let path = |key: &str| {
+        if name.is_empty() {
+            key.to_string()
         } else {
             format!("{name}.{key}")
-        };
-        if merged.get(key).is_none() {
-            ignored.unknown.push(path);
-            continue;
         }
+    };
+    let (known, unknown): (Vec<_>, Vec<_>) = stored
+        .iter()
+        .partition(|(key, _)| merged.get(key).is_some());
+    ignored
+        .unknown
+        .extend(unknown.iter().map(|(key, _)| path(key)));
+    // まず全部をまとめて試す。正しいファイルは、項目の順番や組み合わせによらずそのまま読める
+    let mut all = merged.clone();
+    for (key, value) in &known {
+        all[*key] = (*value).clone();
+    }
+    if let Some(v) = serde_json::from_value::<T>(all).ok().filter(|v| valid(v)) {
+        return v;
+    }
+    for (key, value) in known {
         let mut next = merged.clone();
         next[key] = value.clone();
         if serde_json::from_value::<T>(next.clone()).is_ok_and(|v| valid(&v)) {
             merged = next;
         } else {
-            ignored.invalid.push(path);
+            ignored.invalid.push(path(key));
         }
     }
     serde_json::from_value(merged).unwrap_or_default()

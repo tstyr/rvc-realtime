@@ -478,7 +478,7 @@ impl Inner {
         }
         crate::log_warn!(
             "shared",
-            "shared model is not available file={} error={message:?}",
+            "shared model is not available file={} error={message}",
             self.items[index].spec.file
         );
         self.set(index, |s| {
@@ -714,6 +714,7 @@ impl Inner {
     /// 同じ置き場への同時取得を避けるロック。ほかのプロセスが取得中なら、終わるまで待つ。
     fn lock(&self, index: usize, dir: &Path) -> Result<LockFile, String> {
         let path = dir.join(".download.lock");
+        let mut open_failures = 0;
         loop {
             match LockFile::try_acquire(&path) {
                 Ok(Some(lock)) => return Ok(lock),
@@ -728,6 +729,16 @@ impl Inner {
                         }
                         std::thread::sleep(Duration::from_millis(100));
                     }
+                }
+                // Windows: ほかのプロセスが手放して消している途中は、開くこと自体が失敗する。すぐ終わるので少し待つ
+                // (5: アクセス拒否、32: 共有違反、303: 削除待ち)
+                Err(e)
+                    if cfg!(windows)
+                        && matches!(e.raw_os_error(), Some(5 | 32 | 303))
+                        && open_failures < 20 =>
+                {
+                    open_failures += 1;
+                    std::thread::sleep(Duration::from_millis(100));
                 }
                 Err(e) => return Err(format!("cannot lock {}: {e}", path.display())),
             }
@@ -757,11 +768,11 @@ impl LockFile {
         match file.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => return Ok(None),
-            // ロックを持たないファイルシステムでは、排他せずに取得する (取得物は SHA-256 で照合する)
-            Err(TryLockError::Error(e)) if e.kind() == std::io::ErrorKind::Unsupported => {
-                crate::log_warn!("shared", "file locks are not supported here error={e:?}");
+            // ロックを使えないファイルシステムでは、排他せずに取得する (取得物は SHA-256 で照合する)。返るエラーの種類は
+            // OS とファイルシステムで違うので、区別しない
+            Err(TryLockError::Error(e)) => {
+                crate::log_warn!("shared", "file locks do not work here error={e:?}");
             }
-            Err(TryLockError::Error(e)) => return Err(e),
         }
         // Unix は開いているファイルも消せる。開いてからロックするまでに消されていたら、やり直す
         #[cfg(unix)]
