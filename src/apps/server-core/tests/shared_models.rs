@@ -350,3 +350,31 @@ fn start_is_refused_until_the_shared_models_are_ready() {
         t.hubert
     );
 }
+
+#[test]
+fn another_downloader_is_waited_for_and_a_leftover_lock_is_not() {
+    let t = setup("lock");
+    let dir = t.dir.join("shared");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(".download.lock");
+    // 別の取得者の代わりに、テストがロックを持つ
+    let other = std::fs::File::create(&path).unwrap();
+    other.try_lock().unwrap();
+    let models = t.models(t.options());
+    let until = Instant::now() + Duration::from_secs(20);
+    while models.status().hubert.state != SharedState::Downloading {
+        assert!(Instant::now() < until, "{:?}", models.status());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(models.status().hubert.state, SharedState::Downloading);
+    assert_eq!(t.origin.requests.lock().unwrap().len(), 0);
+    // ロックが外れれば、ファイルが残っていても取得する
+    drop(other);
+    assert!(path.exists());
+    let until = Instant::now() + Duration::from_secs(20);
+    while models.status().rmvpe.state != SharedState::Ready {
+        assert!(Instant::now() < until, "{:?}", models.status());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}

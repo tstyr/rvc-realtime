@@ -7,17 +7,19 @@
 //! - HTTPS のみ。リダイレクトは自分でたどり、行き先も HTTPS だけを受ける。証明書は OS の証明書ストアで検証する
 //!   (企業のプロキシが差し替える証明書も、OS に登録されていれば通る)。プロキシは環境変数 (HTTPS_PROXY など) に従う。
 //! - 送るのは普通の GET だけ。User-Agent は `vcclient/<版>` で、利用者や機器の情報は含めない。
-//! - 複数のプロセスが同じ置き場へ同時に取得しないよう、ロックファイル (`.download.lock`) を使う。
+//! - 複数のプロセスが同じ置き場へ同時に取得しないよう、ロックファイル (`.download.lock`) を OS のファイルロックで
+//!   押さえる。ロックはプロセスが終わると (異常終了や電源断でも) 外れるので、ファイルが残っていても次の取得を妨げない。
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
+    fs::{File, TryLockError},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 /// 取得するファイルの定義。
@@ -709,30 +711,13 @@ impl Inner {
         }
     }
 
-    /// 同じ置き場への同時取得を避けるロック。ほかのプロセスが取得中なら、終わる (か、ロックが古くなる) まで待つ。
+    /// 同じ置き場への同時取得を避けるロック。ほかのプロセスが取得中なら、終わるまで待つ。
     fn lock(&self, index: usize, dir: &Path) -> Result<LockFile, String> {
         let path = dir.join(".download.lock");
         loop {
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-            {
-                Ok(mut f) => {
-                    let _ = writeln!(f, "{}", std::process::id());
-                    return Ok(LockFile(path));
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    // 作られてから 1 時間以上たったロックは、異常終了したプロセスの残骸とみなす
-                    let age = std::fs::metadata(&path)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| SystemTime::now().duration_since(t).ok())
-                        .unwrap_or_default();
-                    if age > Duration::from_secs(3600) {
-                        let _ = std::fs::remove_file(&path);
-                        continue;
-                    }
+            match LockFile::try_acquire(&path) {
+                Ok(Some(lock)) => return Ok(lock),
+                Ok(None) => {
                     let total = self.items[index].spec.bytes;
                     self.set(index, |s| {
                         *s = file_status(SharedState::Downloading, 0, total)
@@ -744,16 +729,65 @@ impl Inner {
                         std::thread::sleep(Duration::from_millis(100));
                     }
                 }
-                Err(e) => return Err(format!("cannot create {}: {e}", path.display())),
+                Err(e) => return Err(format!("cannot lock {}: {e}", path.display())),
             }
         }
     }
 }
 
-struct LockFile(PathBuf);
+/// 取得中だけ持つ OS のファイルロック。手放すときにファイルも消す。
+struct LockFile {
+    path: PathBuf,
+    file: Option<File>,
+}
+
+impl LockFile {
+    /// ほかが持っていれば `None`。残っているだけのファイル (異常終了の跡、以前の版が作ったもの) は、そのまま使う。
+    fn try_acquire(path: &Path) -> std::io::Result<Option<LockFile>> {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        // Windows: 開いている間は、ほかから消せないようにする (消すと、別々のファイルを 2 つのプロセスがロックできる)
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+            options.share_mode(FILE_SHARE_READ_WRITE);
+        }
+        let file = options.open(path)?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            // ロックを持たないファイルシステムでは、排他せずに取得する (取得物は SHA-256 で照合する)
+            Err(TryLockError::Error(e)) if e.kind() == std::io::ErrorKind::Unsupported => {
+                crate::log_warn!("shared", "file locks are not supported here error={e:?}");
+            }
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
+        // Unix は開いているファイルも消せる。開いてからロックするまでに消されていたら、やり直す
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let held = file.metadata()?;
+            let same = std::fs::metadata(path)
+                .is_ok_and(|now| (now.dev(), now.ino()) == (held.dev(), held.ino()));
+            if !same {
+                return Ok(None);
+            }
+        }
+        Ok(Some(LockFile {
+            path: path.to_path_buf(),
+            file: Some(file),
+        }))
+    }
+}
+
 impl Drop for LockFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        // Unix はロックを持ったまま消す。Windows は閉じてから消す (ほかが開いていれば消えずに残る。それでよい)
+        #[cfg(windows)]
+        drop(self.file.take());
+        let _ = std::fs::remove_file(&self.path);
+        drop(self.file.take());
     }
 }
 
@@ -764,5 +798,28 @@ impl SharedStatus {
         } else {
             &self.rmvpe
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_leftover_lock_file_does_not_block_and_a_held_lock_does() {
+        let path = std::env::temp_dir().join(format!("vc-lock-{}", std::process::id()));
+        // 以前の版が残したファイル (中身は PID)
+        std::fs::write(&path, "12345\n").unwrap();
+        let lock = LockFile::try_acquire(&path).unwrap();
+        assert!(lock.is_some());
+        assert!(LockFile::try_acquire(&path).unwrap().is_none());
+        drop(lock);
+        assert!(!path.exists());
+        // ほかが OS のロックを持っている間は取れない
+        let other = File::create(&path).unwrap();
+        other.try_lock().unwrap();
+        assert!(LockFile::try_acquire(&path).unwrap().is_none());
+        drop(other);
+        assert!(LockFile::try_acquire(&path).unwrap().is_some());
     }
 }
