@@ -283,6 +283,7 @@ function Install-Package([string]$Dir) {
     $old = "$Dir.old-$id"
     $work = Join-Path ([System.IO.Path]::GetTempPath()) "rvc-realtime-setup-$id"
     New-Item -ItemType Directory -Path $work | Out-Null
+    $swapped = $false
     try {
         if ($ZipPath) {
             $zip = Get-FullPath $ZipPath
@@ -315,9 +316,11 @@ function Install-Package([string]$Dir) {
             if ($updating) { [System.IO.Directory]::Move($old, $Dir) }
             Stop-Setup "新しい版を配置できませんでした。前の版はそのままです。($($_.Exception.Message))"
         }
+        $swapped = $true
     } finally {
         Remove-Leftover $staging
-        Remove-Leftover $old
+        # 前の版は、入れ替えが済んだときだけ消す (元に戻せなかったときは残しておく)
+        if ($swapped) { Remove-Leftover $old }
         Remove-Leftover $work
     }
     if (-not $NoShortcut) {
