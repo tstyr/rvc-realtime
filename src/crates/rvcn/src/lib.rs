@@ -1013,6 +1013,13 @@ impl Engine {
         check(unsafe { sys::rvcn_stream_set_index(self.raw.as_ptr(), index_ratio, protect) })
     }
 
+    /// 出力の音量を入力の音量にどこまで合わせるか (0〜1)。0 (既定) では何もせず、モデルの出力のまま。
+    /// 次のチャンクから有効。[`Engine::reset`] では変わらない。
+    pub fn set_loudness_follow(&mut self, amount: f32) -> Result<()> {
+        // SAFETY: raw は有効。
+        check(unsafe { sys::rvcn_stream_set_loudness_follow(self.raw.as_ptr(), amount) })
+    }
+
     /// 直近のチャンクでの index 検索 + 混合の時間 (ms)。検索しなかったときは 0。
     pub fn index_ms(&self) -> f64 {
         // SAFETY: raw は有効。

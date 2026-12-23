@@ -62,6 +62,8 @@ add_executable(rvcn_resample tools/rvcn_resample.cpp)
 target_link_libraries(rvcn_resample PRIVATE rvcn)
 add_executable(rvcn_f0_snapshot_test tests/f0_snapshot.cpp)
 target_link_libraries(rvcn_f0_snapshot_test PRIVATE rvcn)
+add_executable(rvcn_loudness_test tests/loudness.cpp)
+target_link_libraries(rvcn_loudness_test PRIVATE rvcn)
 
 # Feature index (faiss IVF Flat file): reader and search check
 add_executable(rvcn_index tools/rvcn_index.cpp)

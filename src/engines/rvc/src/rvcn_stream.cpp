@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 #include "rvcn/backend_iface.h"
+#include "rvcn/loudness.hpp"
 #include "rvcn/pipeline.hpp"
 #include "rvcn/resample.hpp"
 #include "rvcn/rvcn.h"
@@ -275,6 +276,8 @@ struct rvcn_stream {
   int chunk = 0, xfade = 0, sola = 0;  // model-rate samples
   std::vector<float> win, model_out, carry, fade;
   float index_ratio = 0.f, protect = 0.5f;
+  float loudness = 0.f;                // 0: the converted audio keeps its own loudness
+  std::vector<float> loudness_tmp;
   double index_ms = 0, resample_ms = 0;
   // sample-rate conversion and queues
   rvcn::Resampler rs_in, rs_out;
@@ -415,6 +418,13 @@ int run_chunk(rvcn_stream* s) {
     return r;
   }
   if (capture && capture->data.rows) capture->data.chunk = s->chunks + 1;
+  // Loudness of the input, on the part of the window the model output belongs to (before SOLA, so that the tail kept
+  // for the next crossfade is scaled as well)
+  if (s->loudness > 0.f) {
+    const int frames = int(s->loudness_tmp.size() / 2);
+    rvcn::LoudnessFollow::apply(s->win.data() + (W - size_t(frames) * rvcn::LoudnessFollow::kInPerFrame), s->model_out.data(),
+                                frames, s->be.samples_per_frame, s->loudness, s->loudness_tmp.data());
+  }
   // SOLA: among the sola+1 start positions pick the one whose first `xfade` samples correlate best with the tail
   // kept from the previous chunk, then crossfade (sin^2) into it.
   const int chunk = s->chunk, xf = s->xfade, sola = s->sola;
@@ -728,6 +738,7 @@ int rvcn_stream_create(const rvcn_stream_config* c, rvcn_stream** out) {
     s->sola = sola_ms * per_ms;
     s->win.assign(size_t(s->window), 0.f);
     s->model_out.assign(size_t(b.out_samples), 0.f);
+    s->loudness_tmp.assign(rvcn::LoudnessFollow::scratch_size(tail_frames), 0.f);
     s->carry.assign(size_t(s->xfade), 0.f);
     s->fade.resize(size_t(s->xfade));
     for (int i = 0; i < s->xfade; ++i) {
@@ -1043,6 +1054,15 @@ int rvcn_stream_set_index(rvcn_stream* s, float index_ratio, float protect) {
     if (!s->be.index_loaded || !s->be.set_index) return int(RVCN_OK);
     return s->be.set_index(s->be.self, index_ratio, protect);
   });
+}
+
+int rvcn_stream_set_loudness_follow(rvcn_stream* s, float amount) {
+  if (!s || !(amount >= 0.f && amount <= 1.f)) {
+    seterr("rvcn_stream_set_loudness_follow: invalid argument (range 0..1)");
+    return RVCN_ERR_ARG;
+  }
+  s->loudness = amount;
+  return RVCN_OK;
 }
 
 double rvcn_stream_index_ms(const rvcn_stream* s) { return s ? s->index_ms : 0.0; }

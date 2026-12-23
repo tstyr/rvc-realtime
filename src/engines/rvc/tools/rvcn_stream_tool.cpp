@@ -8,6 +8,7 @@
 //     [--threads 4 --pin 0,2,4,6] [--device N] [--precision default|fp32|fp16] [--cache DIR] [--seed N]
 //     [--index X.index --index-ratio 0..1 --protect 0..0.5]   feature index (faiss IVF Flat file)
 //     [--index-switch C:R:P]  after C chunks of input call rvcn_stream_set_index(R, P) (change while running)
+//     [--loudness 0..1]       loudness of the output follows the input (rvcn_stream_set_loudness_follow)
 //     [--chunks N]            convert the first N chunks of the file (default: all whole chunks of the file)
 //     [--split chunk|all|prime|random|N]   how the input is cut into rvcn_stream_process calls: one chunk per call
 //                             (default), everything in one call, lengths cycling through primes, random lengths
@@ -111,6 +112,11 @@ int main(int argc, char** argv) {
   int rc = rvcn_stream_create(&c, &s);
   if (rc != RVCN_OK) {
     std::fprintf(stderr, "create failed (rc=%d): %s\n", rc, rvcn_last_error(nullptr));
+    return 1;
+  }
+  if (a.count("loudness") && rvcn_stream_set_loudness_follow(s, float(getd("loudness", 0.0))) != RVCN_OK) {
+    std::fprintf(stderr, "error: %s\n", rvcn_last_error(nullptr));
+    rvcn_stream_destroy(s);
     return 1;
   }
   rvcn_stream_info info;
