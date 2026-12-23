@@ -373,6 +373,7 @@ F0 の履歴、クロスフェードの持ち越し、`rvcn_stream_position` の
 | GPU バックエンド (Rust ラッパー経由) | 上に `RVCN_TEST_BACKEND=tensorrt\|directml\|metal` を足す (`directml` / `metal` は `--features` も)。TensorRT は `RVCN_BACKEND_DIR=<librvcn_trt.so のあるフォルダ>` も。プランの置き場は `RVCN_TEST_CACHE` |
 | TensorRT の HuBERT / RMVPE の使いまわし、プランのキャッシュ | 同上 (`tensorrt_reuses_hubert_and_rmvpe_between_streams`、`tensorrt_plan_cache_follows_the_file_content`) |
 | ストリームの作成の段ごとの時間 (TensorRT / DirectML) | 環境変数 `RVCN_BUILD_TRACE=1` で stderr に出る |
+| DirectML の初期化で重みを渡す経路の固定 (診断用) | 環境変数 `RVCN_DML_WEIGHTS=upload` または `copy` |
 
 ## 16. 最小の例
 
