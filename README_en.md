@@ -82,22 +82,75 @@ Both versions also download the shared models needed for conversion on the first
 
 ### 1. Download and start
 
-Get the download for your OS from [Releases](https://github.com/w-okada/voice-changer/releases) and extract it.
+This is how to get the Windows build of this fork (tstyr/rvc-realtime). **No release is published yet.** For now, use the ZIP
+that GitHub Actions builds.
 
-| OS | With a window | Server only |
-|---|---|---|
-| Windows | double-click `vcclient-app.exe` | `vcclient-server.exe` |
-| macOS | double-click `VCClient.app` | `VCClient.app/Contents/MacOS/vcclient-server --port 18888` |
-| Linux | `./vcclient-app` | `./vcclient-server` |
+You need 64-bit Windows 10 / 11, a CPU with AVX2, FMA and F16C, and the WebView2 runtime (part of Windows 11). No administrator
+rights are needed.
 
-When you start only the server, open `http://127.0.0.1:18888/` in a browser. If port 18888 is in use, the server
-takes the next free port; the address is printed when it starts.
+#### Get the ZIP
 
-The application is not code-signed.
+1. Sign in to GitHub and open the [runs of "Windows build"](https://github.com/tstyr/rvc-realtime/actions/workflows/build.yml).
+2. Open a successful run of the `main` branch and download `vcclient-windows-x86_64` under **Artifacts**. It is kept for 7 days.
+   If it has expired, [build from source](docs/development.md) (in Japanese).
 
-- Windows: if SmartScreen shows a warning, choose "More info" → "Run anyway".
-- macOS: the first time, right-click `VCClient.app` → "Open". If it still does not open, run
-  `xattr -dr com.apple.quarantine VCClient.app`.
+#### Way A: extract and run
+
+1. Use "Extract All" on the downloaded ZIP. It contains `vcclient-<version>-windows-x86_64.zip`; extract that one too.
+2. Double-click `vcclient-app.exe` in the extracted folder.
+
+#### Way B: use the installer
+
+[tools/setup/install.ps1](tools/setup/install.ps1) installs into `%LOCALAPPDATA%\Programs\rvc-realtime` and adds a Start menu
+entry. Its messages are in Japanese. Get this repository (`git clone`, or "Code" → "Download ZIP") and run it from PowerShell in
+that folder.
+
+```powershell
+.\tools\setup\install.ps1 -ZipPath "$env:USERPROFILE\Downloads\vcclient-windows-x86_64.zip"
+```
+
+- The downloaded ZIP can be given as it is. With `-ZipPath` the SHA-256 is printed, not checked against anything.
+- Once a release is published, running it without arguments downloads the newest one, checks its SHA-256 and installs it.
+- Update the same way. If an update fails, the old version stays. Quit VCClient first.
+- `-InstallDir <folder>` changes the location and `-NoShortcut` skips the shortcut.
+- `-Uninstall` removes the program and the shortcut. Models and settings (`%APPDATA%\vcclient`) are kept.
+
+Windows does not run PowerShell scripts by default. If it says that running scripts is disabled or that the script is not
+digitally signed, use way A.
+
+#### Start
+
+| Use | What to start |
+|---|---|
+| With a window | `vcclient-app.exe` (after the installer: "rvc-realtime" in the Start menu) |
+| Server only | start `vcclient-server.exe` and open `http://127.0.0.1:18888/` in a browser |
+
+If port 18888 is in use, the server takes the next free port; the address is printed when it starts.
+
+The application is not code-signed. If SmartScreen shows a warning, check where the file came from, then choose "More info" →
+"Run anyway".
+
+#### If it does not start
+
+On Windows a message box names the cause, the log folder and the next step (Ctrl+C copies its text).
+
+| Message or symptom | What to do |
+|---|---|
+| The WebView2 runtime is missing | Install the "Evergreen" runtime from [Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/) |
+| The CPU lacks AVX2, FMA or F16C | Use a PC with such a CPU. In a virtual machine, check the CPU feature settings |
+| The server stopped while starting | Read the message and `%APPDATA%\vcclient\logs` |
+| The server did not answer | Start again. If it repeats, check the log and the GPU driver |
+| `vcclient-server.exe` was not found | Extract the whole ZIP. Check whether security software removed the file |
+
+See also [troubleshooting](docs/troubleshooting.md) (in Japanese).
+
+#### Upstream version and other systems
+
+This fork builds Windows x64 only. The downloads of the upstream project,
+[w-okada/voice-changer](https://github.com/w-okada/voice-changer), are under
+[Releases (upstream version)](https://github.com/w-okada/voice-changer/releases). They do not contain this fork's changes. To start
+the upstream version: on macOS, open `VCClient.app` (the first time, right-click → "Open"; if it still does not open, run
+`xattr -dr com.apple.quarantine VCClient.app`); on Linux, run `./vcclient-app` (server only: `./vcclient-server`).
 
 ### 2. First start
 
@@ -201,9 +254,9 @@ The downloads are built with the scripts in `tools/package/`. The output goes to
 
 The tools each script needs are listed at the top of the script.
 
-GitHub Actions (`.github/workflows/build.yml`) builds the three downloads with the same scripts. Pushing a tag that starts with
-`v` builds them and attaches them to a draft release. The workflow can also be started manually; it then only builds, and attaches
-the downloads to a draft release only if you enter a release tag.
+GitHub Actions (`.github/workflows/build.yml`) builds the Windows x64 ZIP on pull requests and pushes to `main`, and it can be
+started manually. Pushing a tag that starts with `v`, or entering a release tag in a manual run, attaches the ZIP and
+`SHA256SUMS.txt` to a draft release.
 
 ### TensorRT plugin for Linux
 
