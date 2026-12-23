@@ -341,8 +341,8 @@ F0 の履歴、クロスフェードの持ち越し、`rvcn_stream_position` の
 - `RVCN_ABI_VERSION` (= `rvcn_abi_version()`) は、既存の呼び出し側が**そのままでは動かなくなる**変更で 1 上げる。
   バインディングは起動時にこの値を照合し、違えば使わない (Rust の `Engine::new` は不一致をエラーにする)。
 - 構造体は先頭の `struct_size` (呼び出し側が `rvcn_stream_config_init` で受け取る) でも照合し、合わなければ `RVCN_ERR_ARG`。
-- 互換を保つ変更 (関数の追加、info 構造体の**末尾**への項目追加) では版を上げない方針。現在は、版が同じなら
-  ヘッダも同じ、という運用にしている。
+- 互換を保つ変更 (関数の追加、info 構造体の**末尾**への項目追加) では版を上げない。
+  版が同じでも、新しいヘッダには関数が増えていることがある (`rvcn_stream_set_loudness_follow` は版 5 の途中で追加)。
 - 共有ライブラリが公開するシンボルは `rvcn_*` だけ (`src/rvcn.map`、Windows は `RVCN_API`)。C++ の型は境界を渡らない。
 - 低レベル API (14 節) も同じ `RVCN_ABI_VERSION` に含まれる。
 

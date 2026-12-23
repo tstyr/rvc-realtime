@@ -331,8 +331,10 @@ fn errors() {
 fn loudness_follow() {
     let Some(a) = assets() else { return };
     let cfg = config(&a, "test_voice_v2_40k");
-    // 前半は大きく、後半は 26 dB 小さい
-    let mut input = tone(16_000 * 3);
+    // 一定の大きさの音。前半は大きく、後半は 26 dB 小さい
+    let mut input: Vec<f32> = (0..16_000 * 3)
+        .map(|i| 0.2 * (i as f32 * 0.05).sin())
+        .collect();
     let half = input.len() / 2;
     for v in &mut input[half..] {
         *v *= 0.05;
@@ -361,6 +363,19 @@ fn loudness_follow() {
         level(&input[8_000..8_000 + input_part]) - level(&input[input.len() - input_part..]);
     let fall_out = level(&followed[loud..loud + part]) - level(&followed[quiet..]);
     assert!((fall_in - fall_out).abs() < 3.0, "{fall_in} {fall_out}");
+    // モデルだけではここまで従わない (従うなら、上の比較は補正を確かめたことにならない)
+    let fall_plain = level(&plain[loud..loud + part]) - level(&plain[quiet..]);
+    assert!((fall_in - fall_plain).abs() > 4.0, "{fall_in} {fall_plain}");
+    // 音量が落ちる時刻は、入力の境目 + エンジンの遅延 (10 ms ごとに見て、窓の幅の分のずれは許す)
+    let half_way = level(&followed[loud..loud + part]) - fall_in / 2.0;
+    let frame = rate / 100;
+    let fell = (rate..followed.len() - frame * 4)
+        .step_by(frame)
+        .find(|&at| level(&followed[at..at + frame * 4]) < half_way)
+        .unwrap() as f64
+        / rate as f64;
+    let expected = half as f64 / 16_000.0 + engine.info().latency_sec;
+    assert!((fell - expected).abs() < 0.04, "{fell} {expected}");
 
     for bad in [-0.1, 1.1, f32::NAN] {
         assert!(matches!(

@@ -143,7 +143,7 @@ export const ms: Dict = {
   noiseGateClosed: "tertutup",
   loudnessFollow: "Ikut kelantangan input",
   loudnessFollowHelp:
-    "Kelantangan suara yang ditukar mengikut kelantangan input (songsangan rms_mix_rate dalam RVC). 0 tidak mengubah apa-apa, 1 mengikut sepenuhnya. Naikkan untuk mengekalkan pertuturan perlahan dan hujung perkataan. Semakin tinggi, semakin ketara juga nafas dan hingar bilik dalam output.",
+    "Kelantangan suara yang ditukar mengikut kelantangan input (1 − rms_mix_rate dalam RVC). 0 tidak mengubah apa-apa, 1 mengikut sepenuhnya. Naikkan untuk mengekalkan pertuturan perlahan dan hujung perkataan. Semakin tinggi, semakin ketara juga nafas dan hingar bilik dalam output.",
   monitorHelp:
     "Memainkan suara yang ditukar pada peranti kedua juga (contohnya fon kepala anda), berasingan daripada output utama.",
   monitorOn: "Monitor: {name}",

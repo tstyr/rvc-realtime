@@ -584,6 +584,7 @@ export function GainsCard() {
             min={0}
             max={1}
             step={0.05}
+            digits={2}
             testId="loudness-follow"
             onChange={(v) => void actions.patch({ loudness_follow: v })}
           />

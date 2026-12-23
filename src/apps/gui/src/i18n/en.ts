@@ -141,7 +141,7 @@ export const en = {
   noiseGateClosed: "closed",
   loudnessFollow: "Follow input loudness",
   loudnessFollowHelp:
-    "Makes the loudness of the converted voice follow the loudness of the input (the inverse of rms_mix_rate in RVC). 0 leaves it alone, 1 follows it completely. Raise it to keep quiet speech and fading word endings. The higher it is, the more the level of breaths and room noise also shows in the output.",
+    "Makes the loudness of the converted voice follow the loudness of the input (1 − rms_mix_rate in RVC). 0 leaves it alone, 1 follows it completely. Raise it to keep quiet speech and fading word endings. The higher it is, the more the level of breaths and room noise also shows in the output.",
   monitorHelp:
     "Plays the converted voice on a second device as well (for example your headphones), independent of the main output.",
   monitorOn: "Monitor: {name}",
