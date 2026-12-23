@@ -176,6 +176,7 @@ No voice model is included. Prepare one in either way:
 | Protect | How strongly unvoiced sounds (consonants, breath) are kept from the search. 0.5 turns it off |
 | Chunk length | The length converted at a time. Shorter means less delay and more load |
 | Context length | How much preceding audio the conversion looks at. Longer is more stable and costs more |
+| Follow input loudness | How closely the loudness of the converted voice follows the input (0 to 1). 0 (the default) leaves it alone. Raise it when quiet speech or fading word endings sound flat. The higher it is, the more the level of breaths and room noise also shows |
 
 Per-model settings are saved to the selected model when you change them. Conversion keeps up without dropouts
 when the processing time in "Performance" stays below the chunk length.
