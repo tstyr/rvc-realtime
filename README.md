@@ -44,7 +44,7 @@ v3 は作り直した版です。v2 までの設定、データ、API との互�
 
 | OS | バックエンド | 動作条件 |
 |---|---|---|
-| Windows 10 / 11 (x64) | CPU、DirectML | AVX2。DirectML は Direct3D 12 対応の GPU (メーカーは問いません) |
+| Windows 10 / 11 (x64) | CPU、DirectML | AVX2。DirectML は Direct3D 12 対応の GPU (メーカーは問いません)。Windows に入っている DirectML が機能レベル 5.1 未満だと GPU は使えず、CPU で動きます (Windows 11 24H2 は対応) |
 | macOS 14 以降 | Metal | Apple シリコン |
 | Linux (x86-64) | CPU、TensorRT | AVX2、glibc 2.39 以降、ALSA。TensorRT は NVIDIA の GPU とドライバ |
 

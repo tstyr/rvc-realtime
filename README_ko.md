@@ -34,7 +34,7 @@ v3는 새로 작성한 버전입니다. v2 이전의 설정, 데이터, API와�
 
 | OS | 백엔드 | 요구 사항 |
 |---|---|---|
-| Windows 10 / 11 (x64) | CPU, DirectML | AVX2. DirectML은 Direct3D 12를 지원하는 GPU 필요 (제조사 무관) |
+| Windows 10 / 11 (x64) | CPU, DirectML | AVX2. DirectML은 Direct3D 12를 지원하는 GPU 필요 (제조사 무관). DirectML 기능 수준 5.1도 필요합니다 (Windows 11 24H2에 포함). 더 오래된 DirectML에서는 CPU로 동작합니다 |
 | macOS 14 이상 | Metal | Apple 실리콘 |
 | Linux (x86-64) | CPU, TensorRT | AVX2, glibc 2.39 이상, ALSA. TensorRT는 NVIDIA GPU와 드라이버 필요 |
 

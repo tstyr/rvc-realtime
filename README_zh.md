@@ -34,7 +34,7 @@ v3 是重写的版本，与 v2 及更早版本的设置、数据和 API 不兼�
 
 | OS | 后端 | 要求 |
 |---|---|---|
-| Windows 10 / 11 (x64) | CPU、DirectML | AVX2。DirectML 需要支持 Direct3D 12 的 GPU (不限厂商) |
+| Windows 10 / 11 (x64) | CPU、DirectML | AVX2。DirectML 需要支持 Direct3D 12 的 GPU (不限厂商)。还需要 DirectML 功能级别 5.1 (Windows 11 24H2 自带)；DirectML 较旧时使用 CPU 运行 |
 | macOS 14 或更高版本 | Metal | Apple 芯片 |
 | Linux (x86-64) | CPU、TensorRT | AVX2、glibc 2.39 或更高版本、ALSA。TensorRT 需要 NVIDIA GPU 和驱动程序 |
 

@@ -34,7 +34,7 @@
 
 | نظام التشغيل | الواجهات الخلفية | المتطلبات |
 |---|---|---|
-| Windows 10 / 11 (x64) | CPU، DirectML | AVX2. يحتاج DirectML إلى GPU يدعم Direct3D 12 (من أي مصنّع) |
+| Windows 10 / 11 (x64) | CPU، DirectML | AVX2. يحتاج DirectML إلى GPU يدعم Direct3D 12 (من أي مصنّع). ويحتاج أيضًا إلى مستوى ميزات DirectML 5.1 (مضمّن في Windows 11 24H2)؛ ومع إصدار أقدم يعمل التطبيق على CPU |
 | macOS 14 أو أحدث | Metal | Apple silicon |
 | Linux (x86-64) | CPU، TensorRT | AVX2، glibc 2.39 أو أحدث، ALSA. يحتاج TensorRT إلى GPU من NVIDIA وبرنامج تشغيله |
 
