@@ -5,6 +5,10 @@
 
 #include "rvcn_internal.hpp"
 
+#ifdef RVCN_WITH_DIRECTML
+int rvcn_directml_probe(rvcn_gpu_info* list, int32_t capacity, int32_t* count, char* err, size_t errn);
+#endif
+
 namespace {
 thread_local char g_err[512] = "";
 void set_err(const char* m) {
@@ -160,5 +164,18 @@ int rvcn_get_times(const rvcn_engine* e, rvcn_times* t) {
   return RVCN_OK;
 }
 const char* rvcn_last_error(const rvcn_engine*) { return g_err; }
+
+int rvcn_probe_gpus(int32_t backend, rvcn_gpu_info* list, int32_t capacity, int32_t* count) {
+  if (count) *count = 0;
+  if (!count || capacity < 0 || (capacity > 0 && !list)) {
+    set_err("rvcn_probe_gpus: invalid argument");
+    return RVCN_ERR_ARG;
+  }
+#ifdef RVCN_WITH_DIRECTML
+  if (backend == RVCN_BACKEND_DIRECTML) return rvcn_directml_probe(list, capacity, count, g_err, sizeof g_err);
+#endif
+  set_err("rvcn_probe_gpus: this build cannot list the GPUs of this backend");
+  return RVCN_ERR_UNSUPPORTED;
+}
 
 }  // extern "C"

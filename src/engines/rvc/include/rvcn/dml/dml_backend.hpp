@@ -20,17 +20,32 @@
 
 namespace rvcn::dml {
 
-inline void chk(HRESULT hr, const char* what) {
-  if (FAILED(hr)) {
-    char b[160];
-    std::snprintf(b, sizeof b, "%s failed (HRESULT 0x%08lx)", what, static_cast<unsigned long>(hr));
-    throw std::runtime_error(b);
-  }
-}
-// The GPU stopped accepting work from this device.  The device object is useless afterwards; a new one has to be made.
-struct DeviceRemoved : std::runtime_error {
+// The GPU, its driver or DirectML failed, as opposed to a problem with the files or the settings (which the CPU backend
+// would have as well).  The C API reports it as RVCN_ERR_GPU.
+struct GpuError : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
+// The GPU stopped accepting work from this device.  The device object is useless afterwards; a new one has to be made.
+struct DeviceRemoved : GpuError {
+  using GpuError::GpuError;
+};
+// What a lost device means, or nullptr for any other code.
+inline const char* loss_reason(HRESULT hr) {
+  return hr == DXGI_ERROR_DEVICE_HUNG ? "the GPU stopped responding" :
+         hr == DXGI_ERROR_DEVICE_RESET ? "the GPU was reset" :
+         hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR ? "the graphics driver failed" :
+         hr == DXGI_ERROR_DEVICE_REMOVED ? "the GPU was removed or its driver was updated" : nullptr;
+}
+inline void chk(HRESULT hr, const char* what) {
+  if (FAILED(hr)) {
+    const char* lost = loss_reason(hr);
+    char b[256];
+    std::snprintf(b, sizeof b, "%s failed%s%s (HRESULT 0x%08lx)", what,
+                  lost ? ": GPU device lost: " : hr == E_OUTOFMEMORY ? ": out of memory" : "", lost ? lost : "",
+                  static_cast<unsigned long>(hr));
+    throw GpuError(b);
+  }
+}
 template <class T>
 void release(T*& p) {
   if (p) p->Release();
@@ -59,6 +74,145 @@ inline DML_BINDING_PROPERTIES binding_properties(IDMLDispatchable* d) {
   DML_BINDING_PROPERTIES r{};
   reinterpret_cast<Fn>(vtbl[8])(d, &r);
   return r;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Adapters and DirectML.dll: shared by Device and by the probe of the C API, so that both mean the same GPU
+// ------------------------------------------------------------------------------------------------
+struct Adapter {
+  ComOwner<IDXGIAdapter1> dxgi;
+  DXGI_ADAPTER_DESC1 desc{};
+  std::string name;
+  bool d3d12() const {  // asks the driver only; no device is left behind
+    return SUCCEEDED(D3D12CreateDevice(dxgi.get(), D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), nullptr));
+  }
+  ComOwner<ID3D12Device> create_device() const {
+    ID3D12Device* raw = nullptr;
+    const HRESULT hr = D3D12CreateDevice(dxgi.get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&raw));
+    if (SUCCEEDED(hr)) return ComOwner<ID3D12Device>(raw);
+    char b[400];
+    std::snprintf(b, sizeof b, "%s: the graphics driver does not provide Direct3D 12 (HRESULT 0x%08lx)", name.c_str(),
+                  static_cast<unsigned long>(hr));
+    throw GpuError(b);
+  }
+  bool same_card(const Adapter& o) const {
+    return !std::wcscmp(desc.Description, o.desc.Description) && desc.VendorId == o.desc.VendorId && desc.DeviceId == o.desc.DeviceId &&
+           desc.SubSysId == o.desc.SubSysId && desc.Revision == o.desc.Revision;
+  }
+  // A display that is not driven by the GPU itself (Remote Desktop, virtual displays) appears in DXGI as one more adapter
+  // with the name of the GPU that renders for it.  Only the kernel's adapter type tells the two apart.
+  bool indirect_display() const {
+    struct { LUID luid; UINT handle; } open{desc.AdapterLuid, 0};
+    struct { UINT handle; int type; void* data; UINT size; } query{};
+    UINT type = 0;  // D3DKMT_ADAPTERTYPE: bit 0 = can render, bit 6 = indirect display
+    const HMODULE gdi = LoadLibraryA("gdi32.dll");  // part of every Windows process; not declared in the SDK headers
+    const auto call = [gdi](const char* fn, void* arg) {
+      auto* p = gdi ? reinterpret_cast<LONG(WINAPI*)(void*)>(reinterpret_cast<void*>(GetProcAddress(gdi, fn))) : nullptr;
+      return p && p(arg) >= 0;
+    };
+    if (!call("D3DKMTOpenAdapterFromLuid", &open)) return false;
+    query = {open.handle, 15 /* KMTQAITYPE_ADAPTERTYPE */, &type, UINT(sizeof type)};
+    const bool known = call("D3DKMTQueryAdapterInfo", &query);
+    call("D3DKMTCloseAdapter", &open.handle);
+    return known && (type & 0x41) == 0x40;
+  }
+};
+// Hardware adapters.  Without `ranked`: the regular DXGI order, which is what a device index counts.
+// With it: ordered by Windows' high-performance preference.
+inline std::vector<Adapter> hardware_adapters(IDXGIFactory1* factory, IDXGIFactory6* ranked = nullptr) {
+  std::vector<Adapter> found;
+  for (UINT i = 0;; ++i) {
+    IDXGIAdapter1* raw = nullptr;
+    const HRESULT hr = ranked ? ranked->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&raw))
+                              : factory->EnumAdapters1(i, &raw);
+    if (FAILED(hr)) return found;
+    Adapter a;
+    a.dxgi.reset(raw);
+    if (FAILED(raw->GetDesc1(&a.desc)) || (a.desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) continue;
+    char name[256] = {};
+    WideCharToMultiByte(CP_UTF8, 0, a.desc.Description, -1, name, sizeof name, nullptr, nullptr);
+    a.name = name;
+    found.push_back(std::move(a));
+  }
+}
+// Order in which the automatic choice tries the adapters; it takes the first one with Direct3D 12.
+inline std::vector<Adapter> automatic_order(IDXGIFactory1* factory) {
+  IDXGIFactory6* raw = nullptr;
+  factory->QueryInterface(IID_PPV_ARGS(&raw));
+  ComOwner<IDXGIFactory6> ranked(raw);
+  std::vector<Adapter> order;
+  if (ranked) order = hardware_adapters(factory, ranked.get());
+  for (auto& a : hardware_adapters(factory)) order.push_back(std::move(a));
+  return order;
+}
+// name : substring of the DXGI adapter description (e.g. "Radeon")
+// index: >= 0: position in hardware_adapters().  With neither selector: the automatic choice.
+inline Adapter pick_adapter(IDXGIFactory1* factory, const std::string& name, int index) {
+  if (index >= 0) {
+    auto all = hardware_adapters(factory);
+    if (size_t(index) < all.size()) return std::move(all[size_t(index)]);
+    throw GpuError("no GPU with number " + std::to_string(index) + " (GPUs found: " + std::to_string(all.size()) + ")");
+  }
+  if (!name.empty()) {
+    for (auto& a : hardware_adapters(factory))
+      if (a.name.find(name) != std::string::npos) return std::move(a);
+    throw GpuError("no DXGI adapter matches '" + name + "'");
+  }
+  for (auto& a : automatic_order(factory))
+    if (a.d3d12()) return std::move(a);
+  throw GpuError("no GPU that supports Direct3D 12 was found");
+}
+inline ComOwner<IDXGIFactory1> dxgi_factory() {
+  IDXGIFactory1* raw = nullptr;
+  chk(CreateDXGIFactory1(IID_PPV_ARGS(&raw)), "CreateDXGIFactory1");
+  return ComOwner<IDXGIFactory1>(raw);
+}
+
+// HuBERT needs DML_OPERATOR_ACTIVATION_GELU, which came with feature level 5.1 (DirectML 1.9); everything else is older.
+// The level is mostly a matter of the DLL: Windows 11 22H2 came with 5.0.
+[[noreturn]] inline void directml_too_old(const std::string& found) {
+  throw GpuError("the installed DirectML.dll is too old: " + found + ", but feature level 5.1 is needed (Windows 11 24H2 has it)");
+}
+inline void require_feature_level(unsigned level) {
+  if (level == 0 || level >= DML_FEATURE_LEVEL_5_1) return;
+  directml_too_old("feature level " + std::to_string(level >> 12) + "." + std::to_string((level >> 8) & 15));
+}
+
+struct DirectMl {
+  HMODULE module = nullptr;
+  HRESULT(WINAPI* create)(ID3D12Device*, DML_CREATE_DEVICE_FLAGS, DML_FEATURE_LEVEL, REFIID, void**) = nullptr;
+  DirectMl() {
+    char file[MAX_PATH] = "DirectML.dll";
+#ifdef RVCN_TEST_HOOKS
+    GetEnvironmentVariableA("RVCN_TEST_DIRECTML_DLL", file, sizeof file);
+#endif
+    module = LoadLibraryA(file);
+    if (!module) throw GpuError("DirectML.dll was not found; it is part of Windows 10 (version 1903) and later");
+    create = reinterpret_cast<decltype(create)>(reinterpret_cast<void*>(GetProcAddress(module, "DMLCreateDevice1")));
+    if (!create) directml_too_old("DMLCreateDevice1 is missing");
+  }
+  ComOwner<IDMLDevice1> device(ID3D12Device* d3d) const {
+    IDMLDevice1* raw = nullptr;
+    const HRESULT hr = create(d3d, DML_CREATE_DEVICE_FLAG_NONE, DML_FEATURE_LEVEL_2_1, IID_PPV_ARGS(&raw));
+    if (hr == DXGI_ERROR_UNSUPPORTED || hr == E_NOINTERFACE) directml_too_old("below feature level 2.1");
+    chk(hr, "DMLCreateDevice1");
+    return ComOwner<IDMLDevice1>(raw);
+  }
+};
+// The highest feature level of this DirectML on this GPU (0: it could not be asked).
+inline unsigned max_feature_level(IDMLDevice* dml) {
+#ifdef RVCN_TEST_HOOKS
+  char forced[16] = {};
+  if (GetEnvironmentVariableA("RVCN_TEST_FEATURE_LEVEL", forced, sizeof forced)) return unsigned(std::strtoul(forced, nullptr, 16));
+#endif
+  DML_FEATURE_LEVEL req[] = {DML_FEATURE_LEVEL_2_1, DML_FEATURE_LEVEL_3_0, DML_FEATURE_LEVEL_3_1, DML_FEATURE_LEVEL_4_0,
+                             DML_FEATURE_LEVEL_4_1, DML_FEATURE_LEVEL_5_0, DML_FEATURE_LEVEL_5_1, DML_FEATURE_LEVEL_5_2,
+                             DML_FEATURE_LEVEL_6_0, DML_FEATURE_LEVEL_6_1, DML_FEATURE_LEVEL_6_2, DML_FEATURE_LEVEL_6_3,
+                             DML_FEATURE_LEVEL_6_4};
+  DML_FEATURE_QUERY_FEATURE_LEVELS q{UINT(sizeof(req) / sizeof(req[0])), req};
+  DML_FEATURE_DATA_FEATURE_LEVELS fl{};
+  return SUCCEEDED(dml->CheckFeatureSupport(DML_FEATURE_FEATURE_LEVELS, sizeof(q), &q, sizeof(fl), &fl))
+             ? unsigned(fl.MaxSupportedFeatureLevel) : 0;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -91,64 +245,24 @@ struct Device {
     return double(mi.CurrentUsage) / 1048576.0;
   }
 
-  // adapter: substring of the DXGI adapter description (e.g. "Radeon"); software adapters are skipped
-  // index >= 0: index in regular DXGI hardware enumeration order. With neither selector,
-  // use Windows' high-performance preference and require a D3D12-capable adapter.
-  explicit Device(const std::string& adapter, int index = -1) {
-    HMODULE mod = LoadLibraryA("DirectML.dll");
-    if (!mod) throw std::runtime_error("DirectML.dll not found");
+  // adapter / index: see pick_adapter
+  explicit Device(const std::string& adapter, int index = -1) : Device() {
+    const DirectMl directml;
     char path[MAX_PATH] = {};
-    GetModuleFileNameA(mod, path, MAX_PATH);
+    GetModuleFileNameA(directml.module, path, MAX_PATH);
     dll_path = path;
-    using Create1 = HRESULT(WINAPI*)(ID3D12Device*, DML_CREATE_DEVICE_FLAGS, DML_FEATURE_LEVEL, REFIID, void**);
-    Create1 create1 = reinterpret_cast<Create1>(reinterpret_cast<void*>(GetProcAddress(mod, "DMLCreateDevice1")));
-    if (!create1) throw std::runtime_error("DMLCreateDevice1 not exported by DirectML.dll");
-
-    IDXGIFactory1* raw_factory = nullptr;
-    chk(CreateDXGIFactory1(IID_PPV_ARGS(&raw_factory)), "CreateDXGIFactory1");
-    ComOwner<IDXGIFactory1> factory(raw_factory);
-    const bool automatic = index < 0 && adapter.empty();
-    IDXGIFactory6* raw_ranked = nullptr;
-    if (automatic) factory->QueryInterface(IID_PPV_ARGS(&raw_ranked));
-    ComOwner<IDXGIFactory6> ranked(raw_ranked);
-    const auto select = [&](IDXGIFactory6* preferred) -> ComOwner<IDXGIAdapter1> {
-      int hardware_index = 0;
-      for (UINT i = 0;; ++i) {
-        IDXGIAdapter1* raw = nullptr;
-        const HRESULT hr = preferred
-            ? preferred->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&raw))
-            : factory->EnumAdapters1(i, &raw);
-        if (FAILED(hr)) break;
-        ComOwner<IDXGIAdapter1> candidate(raw);
-        DXGI_ADAPTER_DESC1 d{};
-        if (FAILED(candidate->GetDesc1(&d)) || (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) continue;
-        char name[256] = {};
-        WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, sizeof name, nullptr, nullptr);
-        if (index >= 0 && hardware_index++ != index) continue;
-        if (index < 0 && std::string(name).find(adapter) == std::string::npos) continue;
-        if (automatic && FAILED(D3D12CreateDevice(candidate.get(), D3D_FEATURE_LEVEL_11_0,
-                                                   __uuidof(ID3D12Device), nullptr))) continue;
-        adapter_name = name;
-        dedicated_mib = double(d.DedicatedVideoMemory) / 1048576.0;
-        vendor_id = d.VendorId;
-        return candidate;
-      }
-      return {};
-    };
-    auto pick = select(ranked.get());
-    if (!pick && ranked) pick = select(nullptr);
-    if (!pick) {
-      if (index >= 0) throw std::runtime_error("no hardware DXGI adapter with index " + std::to_string(index));
-      if (automatic) throw std::runtime_error("no compatible D3D12 hardware adapter");
-      throw std::runtime_error("no DXGI adapter matches '" + adapter + "'");
-    }
+    const auto factory = dxgi_factory();
+    const Adapter pick = pick_adapter(factory.get(), adapter, index);
+    adapter_name = pick.name;
+    dedicated_mib = double(pick.desc.DedicatedVideoMemory) / 1048576.0;
+    vendor_id = pick.desc.VendorId;
     weights_from_upload = vendor_id == kVendorAmd;
     if (const char* mode = std::getenv("RVCN_DML_WEIGHTS")) {  // diagnosis: "upload" or "copy"
       if (!std::strcmp(mode, "upload")) weights_from_upload = true;
       if (!std::strcmp(mode, "copy")) weights_from_upload = false;
     }
-    chk(D3D12CreateDevice(pick.get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&d3d)), "D3D12CreateDevice");
-    pick->QueryInterface(IID_PPV_ARGS(&adapter3));
+    d3d = pick.create_device().release();
+    pick.dxgi->QueryInterface(IID_PPV_ARGS(&adapter3));
     D3D12_COMMAND_QUEUE_DESC qd{};
     // DirectML dispatches can use a compute queue, letting drivers schedule them apart from rendering.
     qd.Type = queue_type_;
@@ -157,22 +271,16 @@ struct Device {
       chk(d3d->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue)), "CreateCommandQueue");
     }
     chk(d3d->CreateCommandAllocator(queue_type_, IID_PPV_ARGS(&alloc)), "CreateCommandAllocator");
+    slot_alloc_[0] = alloc;
     chk(d3d->CreateCommandList(0, queue_type_, alloc, nullptr, IID_PPV_ARGS(&list)),
         "CreateCommandList");
-    slot_alloc_[0] = alloc;
     slot_list_[0] = list;
     chk(d3d->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)), "CreateFence");
     event = CreateEventA(nullptr, FALSE, FALSE, nullptr);
-    chk(create1(d3d, DML_CREATE_DEVICE_FLAG_NONE, DML_FEATURE_LEVEL_2_1, IID_PPV_ARGS(&dml)), "DMLCreateDevice1");
+    dml = directml.device(d3d).release();
     chk(dml->CreateCommandRecorder(IID_PPV_ARGS(&recorder)), "CreateCommandRecorder");
-    DML_FEATURE_LEVEL req[] = {DML_FEATURE_LEVEL_2_1, DML_FEATURE_LEVEL_3_0, DML_FEATURE_LEVEL_3_1, DML_FEATURE_LEVEL_4_0,
-                               DML_FEATURE_LEVEL_4_1, DML_FEATURE_LEVEL_5_0, DML_FEATURE_LEVEL_5_1, DML_FEATURE_LEVEL_5_2,
-                               DML_FEATURE_LEVEL_6_0, DML_FEATURE_LEVEL_6_1, DML_FEATURE_LEVEL_6_2, DML_FEATURE_LEVEL_6_3,
-                               DML_FEATURE_LEVEL_6_4};
-    DML_FEATURE_QUERY_FEATURE_LEVELS q{UINT(sizeof(req) / sizeof(req[0])), req};
-    DML_FEATURE_DATA_FEATURE_LEVELS fl{};
-    if (SUCCEEDED(dml->CheckFeatureSupport(DML_FEATURE_FEATURE_LEVELS, sizeof(q), &q, sizeof(fl), &fl)))
-      max_feature_level = unsigned(fl.MaxSupportedFeatureLevel);
+    max_feature_level = dml::max_feature_level(dml);
+    require_feature_level(max_feature_level);
   }
   Device(const Device&) = delete;
   Device& operator=(const Device&) = delete;
@@ -195,11 +303,8 @@ struct Device {
   void check_alive(const char* during) const {
     const HRESULT hr = d3d->GetDeviceRemovedReason();
     if (SUCCEEDED(hr)) return;
-    const char* why = hr == DXGI_ERROR_DEVICE_HUNG ? "the GPU stopped responding" :
-                      hr == DXGI_ERROR_DEVICE_RESET ? "the GPU was reset" :
-                      hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR ? "the graphics driver failed" :
-                      hr == DXGI_ERROR_INVALID_CALL ? "the graphics driver rejected a command" :
-                      hr == DXGI_ERROR_DEVICE_REMOVED ? "the GPU was removed or its driver was updated" : "unknown reason";
+    const char* known = loss_reason(hr);
+    const char* why = known ? known : hr == DXGI_ERROR_INVALID_CALL ? "the graphics driver rejected a command" : "unknown reason";
     char b[400];
     std::snprintf(b, sizeof b, "DirectML (%s): GPU device lost during %s: %s (HRESULT 0x%08lx)", adapter_name.c_str(),
                   during, why, static_cast<unsigned long>(hr));
@@ -238,7 +343,7 @@ struct Device {
       char message[375];
       std::snprintf(message, sizeof message, "%s failed (HRESULT 0x%08lx)", operation,
                     static_cast<unsigned long>(hr));
-      throw std::runtime_error(message);
+      throw GpuError(message);
     }
     return r;
   }
@@ -327,6 +432,9 @@ struct Device {
   ID3D12CommandList* pending_[kSlots] = {};
   int pending_slot_[kSlots] = {};
   int n_pending_ = 0;
+
+ private:
+  Device() = default;  // delegation: the destructor releases what was made if the public constructor throws
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -467,7 +575,7 @@ struct Emitted {
       char b[160];
       std::snprintf(b, sizeof b, "CreateOperator(DML type %d, ir op %d, node %d) failed (HRESULT 0x%08lx)", int(type), int(n.op),
                     int(ops.size()), static_cast<unsigned long>(hr));
-      throw std::runtime_error(b);
+      throw GpuError(b);
     }
     const UINT me = UINT(ops.size());
     ops.push_back(op);

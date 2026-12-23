@@ -102,6 +102,9 @@ fn main() {
         }
         if directml {
             build.define("RVCN_WITH_DIRECTML", None);
+            if env::var_os("CARGO_FEATURE_TEST_HOOKS").is_some() {
+                build.define("RVCN_TEST_HOOKS", None);
+            }
             build.file(engine.join("src/rvcn_directml_backend.cpp"));
             // DirectML.h / d3d12.h は同梱の DirectX-Headers (MIT) を使う。DirectML.dll は Windows 同梱版を実行時に LoadLibrary する
             // ので、リンクするのは D3D12 / DXGI と GUID 定義、タイマー (winmm) だけ。

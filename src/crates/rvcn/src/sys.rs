@@ -10,6 +10,7 @@ pub const RVCN_ERR_ARG: i32 = -1;
 pub const RVCN_ERR_LOAD: i32 = -2;
 pub const RVCN_ERR_RUNTIME: i32 = -3;
 pub const RVCN_ERR_UNSUPPORTED: i32 = -4;
+pub const RVCN_ERR_GPU: i32 = -5;
 pub const RVCN_F0_ROLLING: i32 = 0;
 pub const RVCN_F0_FULL: i32 = 1;
 pub const RVCN_BACKEND_COUNT: i32 = 4;
@@ -353,6 +354,40 @@ pub struct rvcn_model_info {
     pub reserved: i32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct rvcn_gpu_info {
+    pub device: i32,
+    pub duplicate_of: i32,
+    pub usable: i32,
+    pub automatic: i32,
+    pub vendor_id: u32,
+    pub reserved: u32,
+    pub dedicated_bytes: u64,
+    pub name: [c_char; 128],
+    pub reason: [c_char; 256],
+}
+
+impl rvcn_gpu_info {
+    pub(crate) const EMPTY: rvcn_gpu_info = rvcn_gpu_info {
+        device: 0,
+        duplicate_of: -1,
+        usable: 0,
+        automatic: 0,
+        vendor_id: 0,
+        reserved: 0,
+        dedicated_bytes: 0,
+        name: [0; 128],
+        reason: [0; 256],
+    };
+}
+
 unsafe extern "C" {
     pub fn rvcn_probe_model(synth_path: *const c_char, info: *mut rvcn_model_info) -> i32;
+    pub fn rvcn_probe_gpus(
+        backend: i32,
+        list: *mut rvcn_gpu_info,
+        capacity: i32,
+        count: *mut i32,
+    ) -> i32;
 }
