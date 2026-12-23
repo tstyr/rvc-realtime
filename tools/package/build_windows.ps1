@@ -39,7 +39,7 @@ function Find-Tool([string[]]$Names) {
 
 function Get-LlvmMingw {
     if ($env:LLVM_MINGW) { return $env:LLVM_MINGW }
-    $found = Get-ChildItem -Path (Join-Path $Root 'sdk\llvm-mingw') -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+    $found = Get-ChildItem -LiteralPath (Join-Path $Root 'sdk\llvm-mingw') -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($found) { return $found.FullName }
     return $null
 }
@@ -136,7 +136,7 @@ try {
 
     # --- ビルド ---
     if (-not $skipGui) {
-        Push-Location (Join-Path $Apps 'gui')
+        Push-Location -LiteralPath (Join-Path $Apps 'gui')
         try {
             Invoke-Native $pnpm @('install', '--frozen-lockfile')
             Invoke-Native $pnpm @('build')
@@ -147,7 +147,7 @@ try {
     foreach ($build in @(
             @{ Dir = $server; Extra = @('--features', 'directml', '--bin', 'vcclient-server') },
             @{ Dir = $app; Extra = @() })) {
-        Push-Location $build.Dir
+        Push-Location -LiteralPath $build.Dir
         try {
             Invoke-Native $cargo (@('build', '--release', '--locked') + $targetArguments + $build.Extra)
         } finally { Pop-Location }
@@ -156,16 +156,27 @@ try {
     # --- 配布物を組み立てる (common.sh の add_common と同じ中身) ---
     $web = Join-Path $stage 'web'
     New-Item -ItemType Directory -Force -Path $web | Out-Null
-    Copy-Item -Path (Join-Path $Apps 'gui\dist\*') -Destination $web -Recurse -Force
+    Get-ChildItem -LiteralPath (Join-Path $Apps 'gui\dist') -Force |
+        ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $web -Recurse -Force }
+    if (-not (Test-Path -LiteralPath (Join-Path $web 'index.html') -PathType Leaf)) {
+        throw '配布物に web\index.html がありません。src\apps\gui の画面をビルドできていません。'
+    }
     Copy-Item -LiteralPath (Join-Path $Root 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
     $thirdParty = Join-Path $stage 'THIRD-PARTY-LICENSES.txt'
     if ($env:VCCLIENT_THIRD_PARTY) {
         Copy-Item -LiteralPath $env:VCCLIENT_THIRD_PARTY -Destination $thirdParty
     } else {
-        # PowerShell の > は文字コードを変えるので、出力をそのままファイルに受ける
-        $process = Start-Process -FilePath $node -NoNewWindow -Wait -PassThru -RedirectStandardOutput $thirdParty -ArgumentList @(
-            "`"$(Join-Path $Root 'tools\package\licenses-text.mjs')`"", "`"$(Join-Path $Apps 'gui\public\licenses.json')`"")
+        # PowerShell の > は文字コードを変えるので、UTF-8 として受けて書く (Start-Process は角括弧をワイルドカードにする)
+        $info = New-Object System.Diagnostics.ProcessStartInfo $node
+        $info.Arguments = "`"$(Join-Path $Root 'tools\package\licenses-text.mjs')`" `"$(Join-Path $Apps 'gui\public\licenses.json')`""
+        $info.UseShellExecute = $false
+        $info.RedirectStandardOutput = $true
+        $info.StandardOutputEncoding = New-Object System.Text.UTF8Encoding $false
+        $process = [System.Diagnostics.Process]::Start($info)
+        $licenses = $process.StandardOutput.ReadToEnd()
+        $process.WaitForExit()
         if ($process.ExitCode -ne 0) { throw 'ライセンスの一覧を作れませんでした。' }
+        [System.IO.File]::WriteAllText($thirdParty, $licenses, (New-Object System.Text.UTF8Encoding $false))
     }
     Copy-Item -LiteralPath (Join-Path $Root 'tools\package\README.txt') -Destination (Join-Path $stage 'README.txt')
 
