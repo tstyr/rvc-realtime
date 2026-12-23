@@ -68,9 +68,6 @@ impl Bench {
         })
         .unwrap();
         core.select_model(&model.id).unwrap();
-        core.patch_settings(&json!({"backend": "directml"}))
-            .unwrap();
-        core.flush();
         let blocks = Arc::new(AtomicUsize::new(0));
         let count = blocks.clone();
         let port = core
@@ -119,6 +116,30 @@ impl Bench {
 fn conversion_survives_gpu_failures() {
     let Some(a) = assets() else { return };
     let b = Bench::open(&a);
+
+    // 初回に、GPU の一覧が 5 秒でそろわない: CPU で始め、そろったら GPU に切り替える
+    b.core.detect_gpus_with(|| {
+        std::thread::sleep(Duration::from_secs(12));
+        rvcn::probe_gpus(rvcn::Backend::DirectMl)
+    });
+    b.start();
+    assert_eq!(b.engine(), "cpu");
+    b.convert(2);
+    assert!(!b.core.status().gpus_ready);
+    let t = Instant::now();
+    while !b.core.status().gpus_ready {
+        assert!(t.elapsed() < LONG);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(b.core.wait_settled(LONG));
+    let st = b.core.status();
+    assert_eq!(
+        (b.engine().as_str(), st.backend_fallback),
+        ("directml", None)
+    );
+    b.convert(2);
+    b.core.stop().unwrap();
+    b.core.flush();
     let saved = std::fs::read_to_string(b.data.join("settings.json")).unwrap();
 
     // 1 回だけ失われる: GPU で作り直して続ける。経路は開き直した扱い (stream_generation が 1 つ進む)
