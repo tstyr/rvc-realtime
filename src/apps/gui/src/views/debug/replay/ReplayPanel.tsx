@@ -6,8 +6,10 @@ import type {
   ReplayManifest,
   ReplayMessage,
   ReplayOptions,
+  ReplayQualityTrace,
   DebugCapabilities,
 } from "../../../api/debug";
+import { QUALITY_OFF, qualityOf } from "../../../quality";
 import { client, useStore } from "../../../store";
 import type { PitchPairRequest } from "../acoustics/pitchPair";
 import type { AnalysisMode, WaveRole } from "../acoustics/protocol";
@@ -15,6 +17,7 @@ import { saveBlob } from "../export";
 import { debugText } from "../strings";
 import RecordInput from "./RecordInput";
 import LiveFormantSettings from "./LiveFormantSettings";
+import { alignedReplayWave } from "./replayWave";
 
 interface Take {
   id: number;
@@ -23,6 +26,7 @@ interface Take {
   manifest: ReplayManifest;
   trace: ReplayF0Trace | null;
   f0Requested: boolean;
+  quality: ReplayQualityTrace | null;
   features: ReplayFeatureFrame[];
   featuresRequested: boolean;
   layer: ReplayLayer | null;
@@ -42,16 +46,8 @@ const AdaptivePanel = lazy(() => import("./AdaptivePanel"));
 const LayerView = lazy(() => import("./LayerView"));
 const AcousticsPanel = lazy(() => import("../acoustics/AcousticsPanel"));
 const ReplayPairPanel = lazy(() => import("./ReplayPairPanel"));
+const QualityView = lazy(() => import("./QualityView"));
 const HISTORY_KEY = "rvc-replay-experiments-v1";
-
-async function alignedReplayWave({ wav, manifest }: Take) {
-  const header = new DataView(await wav.slice(0, 56).arrayBuffer());
-  const data = wav.slice(56 + 4 * manifest.latency_samples);
-  header.setUint32(4, 48 + data.size, true);
-  header.setUint32(44, data.size / 4, true);
-  header.setUint32(52, data.size, true);
-  return new File([header.buffer, data], "rvc-aligned-output.wav", { type: "audio/wav" });
-}
 
 function storedHistory(): ReplayManifest[] {
   try {
@@ -149,6 +145,12 @@ const windowOverrides = [
   { key: "context_sec", label: "replayContext", min: 0, max: 10, step: 0.01 },
 ] as const;
 
+const qualityFlags = [
+  { key: "coherent_chunks", label: "qualityCoherent" },
+  { key: "steady_sola", label: "qualitySteady" },
+  { key: "unvoiced_f0", label: "qualityUnvoiced" },
+] as const;
+
 export default function ReplayPanel({
   onBack,
   allowF0,
@@ -156,6 +158,7 @@ export default function ReplayPanel({
   allowFormant,
   allowProcessed,
   allowWindow,
+  allowQuality,
   layers,
 }: {
   onBack: () => void;
@@ -164,6 +167,7 @@ export default function ReplayPanel({
   allowFormant: boolean;
   allowProcessed: boolean;
   allowWindow: boolean;
+  allowQuality: boolean;
   layers?: DebugCapabilities["replay_layers"];
 }) {
   const t = debugText(useStore((s) => s.lang));
@@ -187,6 +191,10 @@ export default function ReplayPanel({
   const supportedOverrides = allowWindow ? [...overrides, ...windowOverrides] : overrides;
   const [formantShift, setFormantShift] = useState("0");
   const [captureProcessed, setCaptureProcessed] = useState(false);
+  const [flags, setFlags] = useState({ coherent_chunks: "", steady_sola: "", unvoiced_f0: "" });
+  const [adaptiveIndex, setAdaptiveIndex] = useState("");
+  const [captureQuality, setCaptureQuality] = useState(false);
+  const [qualityTake, setQualityTake] = useState<Take | null>(null);
   const [acoustics, setAcoustics] = useState<{
     mode: AnalysisMode;
     files: Partial<Record<WaveRole, File>>;
@@ -235,7 +243,7 @@ export default function ReplayPanel({
     if ((!connected || busy) && job.current) stop();
   }, [busy, connected, stop]);
 
-  const start = (optimize = false) => {
+  const start = (mode: "convert" | "optimize" | "compare" = "convert") => {
     if (!file || busy || !connected || recordingActive || job.current) return;
     const options: ReplayOptions = {};
     if (allowF0 && captureF0) options.capture_f0 = true;
@@ -260,10 +268,22 @@ export default function ReplayPanel({
       }
       options[key] = value;
     }
-    if (optimize) {
+    if (allowQuality) {
+      for (const { key } of qualityFlags) if (flags[key] !== "") options[key] = flags[key] === "on";
+      if (adaptiveIndex !== "") {
+        const value = Number(adaptiveIndex);
+        if (!Number.isFinite(value) || value < 0 || value > 1) {
+          setError("invalid_argument");
+          return;
+        }
+        options.adaptive_index = value;
+      }
+    }
+    if (mode === "optimize") {
       setAdaptive(options);
       return;
     }
+    if (allowQuality && captureQuality) options.capture_quality = true;
     if (layerId !== "" && supportedLayers.includes(Number(layerId))) {
       const time = Number(layerAt);
       if (!Number.isFinite(time) || time < 0 || time >= 30) {
@@ -272,6 +292,21 @@ export default function ReplayPanel({
       }
       options.capture_layer = { layer: Number(layerId), at_ms: Math.round(1000 * time) };
     }
+    if (mode === "compare") {
+      const enabled = qualityOf({ ...qualityOf(modelSettings ?? {}), ...options });
+      if (Object.values(enabled).every((value) => !value)) {
+        setError("quality");
+        return;
+      }
+      const after = { ...options, capture_quality: true, capture_f0: allowF0 };
+      launch(file, { ...after, ...QUALITY_OFF }, () => launch(file, after, setQualityTake));
+      return;
+    }
+    launch(file, options);
+  };
+
+  const launch = (file: File, options: ReplayOptions, done?: (take: Take) => void) => {
+    if (job.current) return;
     const current: Job = {};
     job.current = current;
     setError("");
@@ -306,6 +341,7 @@ export default function ReplayPanel({
         setPhase("building");
         let manifest: ReplayManifest | undefined;
         let trace: ReplayF0Trace | null = null;
+        let quality: ReplayQualityTrace | null = null;
         let features: ReplayFeatureFrame[] = [];
         let layer: ReplayLayer | null = null;
         let hasProcessed = false;
@@ -328,13 +364,14 @@ export default function ReplayPanel({
               output = wave;
               return;
             }
-            const take = {
+            const take: Take = {
               id: nextId.current++,
               wav: output ?? wave,
               processed: hasProcessed ? wave : null,
               manifest,
               trace,
               f0Requested: options.capture_f0 === true,
+              quality,
               features,
               featuresRequested: options.capture_features === true,
               layer,
@@ -342,6 +379,7 @@ export default function ReplayPanel({
             };
             stop();
             setTakes((previous) => [...previous.slice(-1), take]);
+            done?.(take);
             return;
           }
           try {
@@ -350,6 +388,7 @@ export default function ReplayPanel({
             else if (message.type === "result" && message.manifest.schema_version === 1) {
               manifest = message.manifest;
               trace = message.f0_trace ?? null;
+              quality = message.quality ?? null;
               features = message.features ?? [];
               layer = message.layer ?? null;
               hasProcessed = message.processed_wave === true;
@@ -385,7 +424,9 @@ export default function ReplayPanel({
             ? t.replayUnsupported
             : error === "invalid_argument"
               ? t.replayInvalid
-              : t.replayFailed;
+              : error === "quality"
+                ? t.qualityCompareNone
+                : t.replayFailed;
   if (pairBaseline && pairCurrent && file) {
     return (
       <Suspense fallback={<p role="status">{t.loading}</p>}>
@@ -432,6 +473,24 @@ export default function ReplayPanel({
           mode={acoustics.mode}
           initialFiles={acoustics.files}
           onBack={() => setAcoustics(null)}
+        />
+      </Suspense>
+    );
+  }
+  if (qualityTake?.quality && file) {
+    const reference = takes.find(
+      (take) =>
+        take.id !== qualityTake.id &&
+        take.quality &&
+        take.manifest.input_pcm_sha256 === qualityTake.manifest.input_pcm_sha256,
+    );
+    return (
+      <Suspense fallback={<p role="status">{t.loading}</p>}>
+        <QualityView
+          take={{ ...qualityTake, quality: qualityTake.quality }}
+          reference={reference?.quality ? { ...reference, quality: reference.quality } : null}
+          file={file}
+          onBack={() => setQualityTake(null)}
         />
       </Suspense>
     );
@@ -486,6 +545,12 @@ export default function ReplayPanel({
     nextId.current = 1;
     setError("");
   };
+  const enabledLabels = ({ settings }: ReplayManifest) => {
+    const options = qualityOf(settings.model ?? {});
+    const labels = qualityFlags.filter(({ key }) => options[key]).map(({ label }): string => t[label]);
+    if (options.adaptive_index > 0) labels.push(`${t.qualityAdaptive} ${options.adaptive_index}`);
+    return labels;
+  };
   const compareAcoustics = async (take: Take, mode: AnalysisMode) => {
     if (!file) return;
     try {
@@ -517,13 +582,24 @@ export default function ReplayPanel({
         </button>
         {allowFormant && allowFeatures ? (
           <button
-            onClick={() => start(true)}
+            onClick={() => start("optimize")}
             disabled={
               !file || !(modelId || settings?.model_id) || !connected || busy || active || recordingActive
             }
             data-testid="adaptive-open"
           >
             {t.adaptiveTitle}
+          </button>
+        ) : null}
+        {allowQuality ? (
+          <button
+            onClick={() => start("compare")}
+            disabled={
+              !file || !(modelId || settings?.model_id) || !connected || busy || active || recordingActive
+            }
+            data-testid="quality-compare"
+          >
+            {t.qualityCompare}
           </button>
         ) : null}
         {active ? <button onClick={stop}>{t.replayCancel}</button> : null}
@@ -639,6 +715,53 @@ export default function ReplayPanel({
           </label>
         ) : null}
       </div>
+      {allowQuality ? (
+        <div className="row" data-testid="replay-quality-options">
+          {qualityFlags.map(({ key, label }) => (
+            <label key={key}>
+              {t[label]}{" "}
+              <select
+                value={flags[key]}
+                disabled={active}
+                data-testid={`replay-${key}`}
+                onChange={(e) => setFlags({ ...flags, [key]: e.target.value })}
+              >
+                <option value="">
+                  {t.replaySaved} ({modelSettings?.[key] ? t.qualityOn : t.qualityOff})
+                </option>
+                <option value="on">{t.qualityOn}</option>
+                <option value="off">{t.qualityOff}</option>
+              </select>
+            </label>
+          ))}
+          <label>
+            {t.qualityAdaptive}{" "}
+            <input
+              type="number"
+              min={0}
+              max={1}
+              step={0.05}
+              value={adaptiveIndex}
+              disabled={active}
+              placeholder={String(modelSettings?.adaptive_index ?? 0)}
+              data-testid="replay-adaptive_index"
+              onChange={(e) => setAdaptiveIndex(e.target.value)}
+            />
+          </label>
+        </div>
+      ) : null}
+      {allowQuality ? (
+        <label>
+          <input
+            type="checkbox"
+            checked={captureQuality}
+            disabled={active}
+            data-testid="replay-capture-quality"
+            onChange={(e) => setCaptureQuality(e.target.checked)}
+          />{" "}
+          {t.qualityCapture}
+        </label>
+      ) : null}
       {allowF0 ? (
         <label>
           <input
@@ -748,6 +871,7 @@ export default function ReplayPanel({
               manifest,
               trace,
               f0Requested,
+              quality,
               features,
               featuresRequested,
               layer,
@@ -793,6 +917,11 @@ export default function ReplayPanel({
                       : t.none}
                   </span>
                 </div>
+                {allowQuality ? (
+                  <p className="muted" data-testid="replay-take-quality">
+                    {enabledLabels(manifest).join(" · ") || t.qualityNone}
+                  </p>
+                ) : null}
                 <p className="muted">
                   {t.buildTime} {manifest.build_ms.toFixed(1)} ms · {t.replayTotalProcessing}{" "}
                   {manifest.process_ms.toFixed(1)} ms
@@ -862,6 +991,15 @@ export default function ReplayPanel({
                         {t.alignedPitch}
                       </button>
                     </>
+                  ) : null}
+                  {quality ? (
+                    <button
+                      disabled={active}
+                      data-testid="replay-view-quality"
+                      onClick={() => setQualityTake(take)}
+                    >
+                      {t.qualityTitle}
+                    </button>
                   ) : null}
                   {features.length ? (
                     <button

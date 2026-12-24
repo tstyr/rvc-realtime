@@ -287,6 +287,7 @@ export default function DebugStudio({ onClose }: { onClose: () => void }) {
             allowFormant={capabilities?.replay_formant === true}
             allowProcessed={capabilities?.replay_processed_wave === true}
             allowWindow={capabilities?.replay_window === true}
+            allowQuality={capabilities?.replay_quality === true}
             layers={capabilities?.replay_layers}
           />
         </Suspense>

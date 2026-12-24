@@ -8,6 +8,8 @@
   --app-danger: #b91c1c;
   --app-ok: #059669;
   --app-warn: #d97706;
+  --plot-current: #377dc0;
+  --plot-reference: #cb732f;
   color-scheme: light;
 }
 :root[data-theme="dark"] {
@@ -19,6 +21,8 @@
   --app-danger: #f87171;
   --app-ok: #34d399;
   --app-warn: #fbbf24;
+  --plot-current: #4d93d9;
+  --plot-reference: #d9803a;
   color-scheme: dark;
 }
 
@@ -526,6 +530,22 @@ progress {
 }
 .debug-plot-frame {
   position: relative;
+}
+.debug-quality {
+  margin: 0;
+}
+.debug-quality figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.debug-quality .debug-plot {
+  display: block;
+  height: 120px;
+  cursor: crosshair;
 }
 
 .debug-index-plot {

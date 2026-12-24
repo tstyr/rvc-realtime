@@ -1,12 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReplayF0Trace, ReplayFeatureFrame, ReplayManifest } from "../../../api/debug";
 import { useStore } from "../../../store";
-import { waveformLevels } from "../acoustics/analysis";
-import { decodeWave, MAX_WAV_SECONDS } from "../acoustics/wav";
 import { saveBlob } from "../export";
 import { debugText } from "../strings";
 import { quantile } from "./adaptiveMetrics";
 import { ReplayAudio } from "./ReplayPanel";
+import { matchedVolumes } from "./replayWave";
 
 const SharedFeaturePlot = lazy(() => import("./SharedFeaturePlot"));
 type FeatureStage = "input" | "mixed" | "protected";
@@ -37,11 +36,6 @@ function measure(take: Run) {
       ((manifest.process_ms + (manifest.formant_ms ?? 0)) * manifest.sample_rate) /
       (1000 * manifest.input_frames),
   };
-}
-
-async function outputRms({ wav, manifest }: Run) {
-  const wave = decodeWave(await wav.arrayBuffer(), MAX_WAV_SECONDS + 1);
-  return waveformLevels({ ...wave, samples: wave.samples.subarray(manifest.latency_samples) }).rms_dbfs;
 }
 
 export default function ReplayPairPanel({
@@ -87,15 +81,9 @@ export default function ReplayPairPanel({
   useEffect(() => {
     if (!levelMatch) return;
     let currentRequest = true;
-    void Promise.all([outputRms(baseline), outputRms(current)]).then(
-      ([first, second]) => {
-        if (!currentRequest) return;
-        if (!Number.isFinite(first) || !Number.isFinite(second) || Math.min(first, second) < -80) {
-          setVolumes(null);
-          return;
-        }
-        const target = Math.min(first, second);
-        setVolumes([10 ** ((target - first) / 20), 10 ** ((target - second) / 20)]);
+    void matchedVolumes(baseline, current).then(
+      (matched) => {
+        if (currentRequest) setVolumes(matched);
       },
       () => {
         if (currentRequest) setVolumes(null);

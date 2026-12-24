@@ -14,6 +14,7 @@ export interface DebugCapabilities {
   replay_formant?: boolean;
   replay_processed_wave?: boolean;
   replay_window?: boolean;
+  replay_quality?: boolean;
   live_waves?: boolean;
   live_workspace?: { version: number; modules: string[] };
   replay_layers?: Partial<Record<"cpu" | "directml", number[]>>;
@@ -28,6 +29,11 @@ export interface ReplayOptions {
   chunk_sec?: number;
   context_sec?: number;
   formant_shift?: number;
+  coherent_chunks?: boolean;
+  steady_sola?: boolean;
+  unvoiced_f0?: boolean;
+  adaptive_index?: number;
+  capture_quality?: boolean;
   capture_f0?: boolean;
   capture_features?: boolean;
   capture_layer?: { layer: number; at_ms: number };
@@ -79,6 +85,26 @@ export interface ReplayF0Trace {
   frames: [raw: number | null, conditioning: number | null, coarse: number | null][];
 }
 
+export interface ReplayQualityChunk {
+  /** 16 kHz の入力での、チャンクの終わりの位置。 */
+  sample: number;
+  sola_score: number;
+  sola_offset_ms: number;
+  total_ms: number;
+  index_ms: number;
+  sola_ms: number;
+  loudness_ms: number;
+  resample_ms: number;
+}
+
+export interface ReplayQualityTrace {
+  schema_version: 1;
+  hop_samples: number;
+  chunks: ReplayQualityChunk[];
+  /** 10 ms ごと。index を使わない試行では空。 */
+  index: ([distance: number, confidence: number, share: number, protect: number] | null)[];
+}
+
 export interface ReplayManifest {
   schema_version: number;
   version?: string;
@@ -111,6 +137,7 @@ export type ReplayMessage =
       type: "result";
       manifest: ReplayManifest;
       f0_trace?: ReplayF0Trace | null;
+      quality?: ReplayQualityTrace | null;
       features?: ReplayFeatureFrame[];
       layer?: ReplayLayer | null;
       processed_wave?: boolean;
