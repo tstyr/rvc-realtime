@@ -9,6 +9,8 @@
 //     [--index X.index --index-ratio 0..1 --protect 0..0.5]   feature index (faiss IVF Flat file)
 //     [--index-switch C:R:P]  after C chunks of input call rvcn_stream_set_index(R, P) (change while running)
 //     [--loudness 0..1]       loudness of the output follows the input (rvcn_stream_set_loudness_follow)
+//     [--quality U,C,S,A]     rvcn_stream_set_quality: unvoiced_f0, coherent, steady_sola (0 / 1), adaptive_index (0..1)
+//     [--trace out.tsv]       one line per chunk with the join and the F0 / index frames (rvcn_stream_get_*_snapshot)
 //     [--chunks N]            convert the first N chunks of the file (default: all whole chunks of the file)
 //     [--split chunk|all|prime|random|N]   how the input is cut into rvcn_stream_process calls: one chunk per call
 //                             (default), everything in one call, lengths cycling through primes, random lengths
@@ -119,6 +121,17 @@ int main(int argc, char** argv) {
     rvcn_stream_destroy(s);
     return 1;
   }
+  if (a.count("quality")) {
+    rvcn_quality q{};
+    q.struct_size = sizeof q;
+    if (std::sscanf(a["quality"].c_str(), "%d,%d,%d,%f", &q.unvoiced_f0, &q.coherent, &q.steady_sola, &q.adaptive_index) != 4 ||
+        rvcn_stream_set_quality(s, &q) != RVCN_OK) {
+      std::fprintf(stderr, "--quality expects U,C,S,A: %s\n", rvcn_last_error(nullptr));
+      rvcn_stream_destroy(s);
+      return 1;
+    }
+  }
+  std::FILE* trace = a.count("trace") ? std::fopen(a["trace"].c_str(), "wb") : nullptr;
   rvcn_stream_info info;
   rvcn_stream_get_info(s, &info);
   std::printf("STREAM backend=%s model_rate=%d in_rate=%d out_rate=%d has_f0=%d speakers=%d chunk_in=%d chunk_out=%d window=%d\n"
@@ -183,11 +196,27 @@ int main(int argc, char** argv) {
       return 1;
     }
     out.insert(out.end(), obuf.begin(), obuf.begin() + got);
+    if (trace) {
+      static rvcn_quality_snapshot qs;
+      static rvcn_f0_snapshot fs;
+      qs.struct_size = sizeof qs;
+      fs.struct_size = sizeof fs;
+      rvcn_stream_get_quality_snapshot(s, &qs);
+      std::fprintf(trace, "J\t%lld\t%.5f\t%.4f\t%.4f\t%.4f\n", (long long)qs.chunk, qs.sola_score, qs.sola_offset_ms, qs.sola_ms, qs.loudness_ms);
+      if (rvcn_stream_get_f0_snapshot(s, &fs) == RVCN_OK)
+        for (uint32_t i = 0; i < fs.frame_count; ++i)
+          std::fprintf(trace, "F\t%lld\t%.3f\t%.3f\t%d\n", (long long)(fs.rmvpe_first_sample + int64_t(i) * fs.hop_samples), fs.frames[i].rmvpe_hz,
+                       fs.frames[i].conditioning_hz, fs.frames[i].coarse_pitch);
+      for (uint32_t i = 0; i < qs.frame_count; ++i)
+        std::fprintf(trace, "I\t%lld\t%.4f\t%.4f\t%.4f\t%.4f\n", (long long)(qs.first_sample + int64_t(i) * qs.hop_samples), qs.frames[i].index_distance,
+                     qs.frames[i].index_confidence, qs.frames[i].index_ratio, qs.frames[i].protect);
+    }
     pos += n;
     ++calls;
     max_n = std::max(max_n, n);
     empty_calls += got == 0;
   }
+  if (trace) std::fclose(trace);
   rvcn_stream_position ps;
   rvcn_stream_get_position(s, &ps);
   // whatever did not fit (only with --out-cap): fetch with calls without input

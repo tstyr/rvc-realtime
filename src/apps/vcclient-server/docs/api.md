@@ -150,6 +150,13 @@ SOLA、index 検索) はコア API の中で行われ、設定項目の名前と
 | `context_sec` | 0.40 | 0〜10.00 | rebuild |
 | `speaker_id` | 0 | 0〜話者数−1 | CPU: immediate / GPU: rebuild |
 | `protect` | 0.5 | 0〜0.5 (0.5 = 無効)。無声部の保護。index 検索が効いていて F0 ありのモデルのときだけ効く | immediate |
+| `coherent_chunks` | false | 実験機能。乱数とサイン音源の位相を、推論の窓をまたいで続ける。CPU と DirectML | immediate |
+| `steady_sola` | false | 実験機能。チャンクの接続位置を、明らかに良い位置があるときだけ動かし、相関の低いつなぎ目でも音量を保つ。全バックエンド | immediate |
+| `unvoiced_f0` | false | 無声フレームの F0 を補間せず 0 Hz で渡す。CPU と DirectML の F0 ありのモデル | immediate |
+| `adaptive_index` | 0 | 0〜1。近傍までの距離が遠いフレームほど index の混合率を下げる強さ。CPU と DirectML で、`index_ratio` が 0 より大きいときだけ効く | immediate |
+
+最後の 4 項目がすべて既定値なら、変換は従来と同じ計算をします。対応しないバックエンドでは `steady_sola` だけを使い、ログに警告を残します。
+設計と計測は [ADR](../../../../docs/adr/natural-voice-options.md) にあります。
 
 #### index 検索と protect
 
@@ -559,6 +566,14 @@ F0 採取未指定・F0 なし・有効フレームなしの場合は `f0_trace`
 `options.capture_processed` が true で `processed_wave` が返る試行では、変換出力 WAV に続けて HuBERT 用入力 WAV をもう 1 フレーム送ります。どちらもモノラルの IEEE Float32 です。2 つ目の WAV は公称遅延がなく、`manifest.input_frames` と同じサンプル数です。入力ゲイン、ノイズゲート、選択したフォルマント前処理を反映します。
 
 `model.live_formant_shift` を ±3 半音相当で指定します。0 が標準です。`model.live_formant_adaptive` を true にすると F0 対応モデルで有声時の緩やかな補正が可能になります。CPU と DirectML の実験モードです。`status.engine.formant_delay_sec` は前処理の遅延、`live_formant_shift` は適用中の値、`live_formant_limited` は処理負荷による制限を示します。
+
+`debug/capabilities.replay_quality` が true のとき、`options` に `coherent_chunks`、`steady_sola`、`unvoiced_f0`、`adaptive_index` を指定できます。省略時はモデル設定を使います。`options.capture_quality: true` を付けると、結果の `quality` に次の記録が入ります (付けなければ `null`)。
+
+- `schema_version: 1`、`hop_samples: 160`
+- `chunks`: チャンクごとの `sample` (16 kHz の入力での終わりの位置)、`sola_score` (接続位置の正規化相関。比べる音が無ければ 0)、`sola_offset_ms`、処理時間 `total_ms`・`index_ms`・`sola_ms`・`loudness_ms`・`resample_ms`
+- `index`: 入力 10 ms ごとの `[距離, 信頼度, 混合率, Protect の係数]`。距離は index 内の典型的な間隔を 1 とした値です。検索しなかったフレームは `null`、index を使わない試行では空配列です。
+
+記録のための推論や GPU からの読み戻しは追加しません。
 
 `debug/capabilities.replay_window` が true のとき、`options.chunk_sec` と `options.context_sec` を試行ごとに指定できます。10 ms 刻みで、チャンクは 0.01〜2 秒、コンテキストは 0〜10 秒です。省略時はモデル設定を使用し、採用した値は `manifest.settings.model` に記録します。
 

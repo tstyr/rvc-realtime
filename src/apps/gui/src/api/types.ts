@@ -26,6 +26,12 @@ export interface ModelSettings {
   protect: number;
   live_formant_shift?: number;
   live_formant_adaptive?: boolean;
+  /** 自然さの処理 (quality.ts)。古いサーバには無い。 */
+  coherent_chunks?: boolean;
+  steady_sola?: boolean;
+  unvoiced_f0?: boolean;
+  /** 0〜1。 */
+  adaptive_index?: number;
 }
 
 export interface GlobalSettings {

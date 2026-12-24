@@ -57,6 +57,14 @@ pub struct ModelSettings {
     pub live_formant_shift: f64,
     /// Slowly adapt around the selected shift on voiced audio when the worker has spare capacity.
     pub live_formant_adaptive: bool,
+    /// 実験機能。乱数とサイン音源の位相を、推論の窓をまたいで続ける (CPU と DirectML)。 [即時]
+    pub coherent_chunks: bool,
+    /// 実験機能。チャンクの接続位置を、明らかに良い位置があるときだけ動かす。 [即時]
+    pub steady_sola: bool,
+    /// 無声フレームの F0 を 0 Hz で渡す (CPU と DirectML)。 [即時]
+    pub unvoiced_f0: bool,
+    /// index の混合率を、近傍までの距離に応じて下げる強さ (0〜1。CPU と DirectML)。 [即時]
+    pub adaptive_index: f64,
 }
 
 impl Default for ModelSettings {
@@ -70,6 +78,10 @@ impl Default for ModelSettings {
             protect: 0.5,
             live_formant_shift: 0.0,
             live_formant_adaptive: false,
+            coherent_chunks: false,
+            steady_sola: false,
+            unvoiced_f0: false,
+            adaptive_index: 0.0,
         }
     }
 }
@@ -80,6 +92,14 @@ impl ModelSettings {
     }
     pub fn context_ms(&self) -> u32 {
         self.context_cs * 10
+    }
+    pub fn quality(&self) -> rvcn::Quality {
+        rvcn::Quality {
+            unvoiced_f0: self.unvoiced_f0,
+            coherent: self.coherent_chunks,
+            steady_sola: self.steady_sola,
+            adaptive_index: self.adaptive_index as f32,
+        }
     }
 
     /// `n_speakers`: モデルの話者数 (分かっていれば)。
@@ -98,6 +118,11 @@ impl ModelSettings {
         if !(-3.0..=3.0).contains(&self.live_formant_shift) {
             return Err(ServerCoreError::invalid(
                 "live_formant_shift must be within -3..3",
+            ));
+        }
+        if !(0.0..=1.0).contains(&self.adaptive_index) {
+            return Err(ServerCoreError::invalid(
+                "adaptive_index must be within 0..1",
             ));
         }
         if !(1..=200).contains(&self.chunk_cs) {
@@ -481,7 +506,7 @@ mod tests {
         }
         assert_eq!(
             serde_json::to_string(&ModelSettings::default()).unwrap(),
-            r#"{"pitch_shift":0.0,"index_ratio":0.0,"chunk_sec":0.08,"context_sec":0.4,"speaker_id":0,"protect":0.5,"live_formant_shift":0.0,"live_formant_adaptive":false}"#
+            r#"{"pitch_shift":0.0,"index_ratio":0.0,"chunk_sec":0.08,"context_sec":0.4,"speaker_id":0,"protect":0.5,"live_formant_shift":0.0,"live_formant_adaptive":false,"coherent_chunks":false,"steady_sola":false,"unvoiced_f0":false,"adaptive_index":0.0}"#
         );
         for bad in ["0.085", "0.0801", "-0.01", "\"0.08\"", "1e300"] {
             assert!(
@@ -596,6 +621,30 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+
+    #[test]
+    fn quality_options_are_off_immediate_and_range_checked() {
+        let m = ModelSettings::default();
+        assert_eq!(m.quality(), rvcn::Quality::default());
+        for key in [
+            "coherent_chunks",
+            "steady_sola",
+            "unvoiced_f0",
+            "adaptive_index",
+        ] {
+            assert_eq!(ModelSettings::effect(key, true), Effect::Immediate);
+        }
+        // 項目が無い古い設定は「無効」として読む
+        let old: ModelSettings = serde_json::from_str(r#"{"pitch_shift":2.0}"#).unwrap();
+        assert_eq!(old.quality(), rvcn::Quality::default());
+        for (value, valid) in [(0.0, true), (1.0, true), (-0.1, false), (1.1, false)] {
+            let m = ModelSettings {
+                adaptive_index: value,
+                ..ModelSettings::default()
+            };
+            assert_eq!(m.validate(None).is_ok(), valid, "{value}");
+        }
     }
 
     #[test]

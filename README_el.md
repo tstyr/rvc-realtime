@@ -84,7 +84,7 @@ Python ή PyTorch, και κάθε πακέτο λήψης είναι περίπ
 
 ### 1. Λήψη και εκκίνηση
 
-> **Αυτό το fork (tstyr/rvc-realtime) δεν έχει δημοσιεύσει ακόμη κάποιο release.** Ο παρακάτω σύνδεσμος αφορά την αρχική (upstream) έκδοση. Για αυτό το fork, δείτε το [README_en.md](README_en.md).
+> **Εκδόσεις αυτού του fork (tstyr/rvc-realtime, μόνο Windows): [Releases](https://github.com/tstyr/rvc-realtime/releases/latest).** Ο παρακάτω σύνδεσμος αφορά την αρχική (upstream) έκδοση. Λεπτομέρειες στο [README_en.md](README_en.md).
 
 Κατεβάστε το πακέτο για το OS σας από τα [Releases](https://github.com/w-okada/voice-changer/releases) και αποσυμπιέστε το.
 

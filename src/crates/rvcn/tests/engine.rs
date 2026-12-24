@@ -1,7 +1,7 @@
 //! エンジンを実際に動かすテスト。モデルは環境変数 RVCN_TEST_ASSETS が指すフォルダから読む (その下に
 //! `models/rvc/test_voice_v2_*.pth`、`downloads/hf/hubert_base.pt`、`downloads/hf/rmvpe.pt` を置く。
 //! `index/test_10k.index` は任意)。無ければスキップする (CI など、モデルが無い環境のため)。
-use rvcn::{Backend, Config, Engine, Error};
+use rvcn::{Backend, Config, Engine, Error, Quality};
 use std::path::PathBuf;
 
 fn assets() -> Option<PathBuf> {
@@ -423,6 +423,71 @@ fn loudness_follow() {
     for bad in [-0.1, 1.1, f32::NAN] {
         assert!(matches!(
             engine.set_loudness_follow(bad),
+            Err(Error::Argument(_))
+        ));
+    }
+}
+
+/// 自然さの処理: すべて無効なら 1 ビットも変わらない。個別に有効にでき、位相と乱数の持ち越しは reset で消える。
+#[test]
+fn quality_options() {
+    let Some(a) = assets() else { return };
+    let cfg = config(&a, "test_voice_v2_40k");
+    let input: Vec<f32> = (0..16_000 * 2)
+        .map(|i| {
+            let t = i as f32 / 16_000.0;
+            0.2 * (t * 1_000.0).sin() * (t * 3.0).sin().max(0.0)
+        })
+        .collect();
+    let run = |quality: Option<Quality>| {
+        let mut engine = Engine::new(&cfg).unwrap();
+        if let Some(q) = quality {
+            engine.set_quality(q).unwrap();
+        }
+        let out = engine.process(&input).unwrap().to_vec();
+        let mut snapshot = rvcn::QualitySnapshot::default();
+        engine.quality_snapshot(&mut snapshot).unwrap();
+        assert_eq!(snapshot.chunk() as u64, engine.position().chunks);
+        assert!(snapshot.sola_score().abs() <= 1.01);
+        assert!((0.0..=10.01).contains(&snapshot.sola_offset_ms()));
+        assert!(snapshot.frames().is_empty(), "no index is loaded");
+        out
+    };
+    let plain = run(None);
+    assert!(run(Some(Quality::default())) == plain);
+    for quality in [
+        Quality {
+            unvoiced_f0: true,
+            ..Quality::default()
+        },
+        Quality {
+            coherent: true,
+            ..Quality::default()
+        },
+        Quality {
+            steady_sola: true,
+            ..Quality::default()
+        },
+    ] {
+        let out = run(Some(quality));
+        assert_eq!(out.len(), plain.len());
+        assert!(out.iter().all(|v| v.is_finite()));
+        assert!(out != plain, "{quality:?} changed nothing");
+    }
+    // index が無ければ、適応混合は何も変えない
+    assert!(
+        run(Some(Quality {
+            adaptive_index: 1.0,
+            ..Quality::default()
+        })) == plain
+    );
+    let mut engine = Engine::new(&cfg).unwrap();
+    for bad in [-0.1, 1.1, f32::NAN] {
+        assert!(matches!(
+            engine.set_quality(Quality {
+                adaptive_index: bad,
+                ..Quality::default()
+            }),
             Err(Error::Argument(_))
         ));
     }

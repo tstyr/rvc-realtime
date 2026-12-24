@@ -76,6 +76,15 @@ struct F0Graph {
     return g.add(fp2, g.mul(g.sub(fn2, fp2), g.div(num, den)));
   }
 
+  // voiced_frames() of quality.hpp: 1 in voiced frames, 0 in unvoiced ones.  f0: [1,1,n,1] -> [1,1,n,1]
+  static X voiced(Graph& g, const X& f0, int n) {
+    const float ones[3] = {1.f, 1.f, 1.f};
+    X k = g.constant(ones, {1, 1, 1, 3});
+    const auto widen = [&](const X& row) { return g.clip(g.conv2d(row, k, nullptr, 1, 1, 1, 0, 0, 1, 1), 0.f, 1.f); };
+    X v = widen(Graph::reshape(g.relu(g.sign(f0)), {1, 1, 1, U(n)}));
+    return Graph::reshape(g.scale(widen(g.scale(v, -1.f, 1.f)), -1.f, 1.f), {1, 1, U(n), 1});
+  }
+
   // coarse pitch of Pipeline::post_f0, same operation order.  p: [1,1,1,T]
   static X quantise(Graph& g, const X& p) {
     const u32 T = p.sz[3];
@@ -100,7 +109,10 @@ struct F0Graph {
   }
 
   // Synth::source.  f: [1,1,1,Td] F0 of the decoded frames; noise: [1,1,Td,upp] standard normal -> [1,1,1,Td*upp]
-  static X source(Graph& g, const X& f, const X& noise, int sr, int upp, float lin_w, float lin_b) {
+  // phase (optional, [1,1,1,2] = on (1 / 0), cycles): with `on` the phase at the start of frame `anchor` is that value,
+  // otherwise the phase starts at 0 in the first frame.
+  static X source(Graph& g, const X& f, const X& noise, int sr, int upp, float lin_w, float lin_b,
+                  const X* phase = nullptr, int anchor = 0) {
     const u32 Td = f.sz[3], Up = U(upp);
     const std::vector<float> csr(Td, float(sr));
     std::vector<float> ramp(size_t(Td) * Up), Ls(size_t(Td) * Td);
@@ -112,6 +124,10 @@ struct F0Graph {
     X last = g.scale(base, float(upp), 0.5f);
     X r2 = g.scale(g.sub(last, g.floor(last)), 1.f, -0.5f);  // per-frame phase advance wrapped to [-0.5, 0.5)
     X cum = g.gemm(g.constant(Ls.data(), {1, 1, Td, Td}), r2, false, false);  // phase at the start of each frame
+    if (phase) {
+      X shift = g.mul(g.slice(*phase, 3, 0, 1), g.sub(g.slice(*phase, 3, 1, 1), g.slice(cum, 2, U(anchor), 1)));
+      cum = g.add(cum, Graph::strided(shift, {1, 1, Td, 1}, {0, 0, 0, 0}));
+    }
     X prev = g.sub(cum, g.floor(cum));
     auto cols = [&](const X& col) { return Graph::strided(col, {1, 1, Td, Up}, {0, 0, 1, 0}); };
     X rad = g.add(g.mul(cols(base), g.constant(ramp.data(), {1, 1, Td, Up})), cols(prev));

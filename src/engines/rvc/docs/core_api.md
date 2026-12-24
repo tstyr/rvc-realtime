@@ -145,6 +145,8 @@
 | `rvcn_stream_set_index(s, index_ratio, protect)` | `engine.set_index(ratio, protect)` | 即時 |
 | `rvcn_stream_get_times(s, &t)` | `engine.times()` | 直近のチャンクの時間 (ms): hubert / f0 / synth / total、`calls` = 作成からのチャンク数 |
 | `rvcn_stream_set_loudness_follow(s, amount)` | `engine.set_loudness_follow(amount)` | 即時。出力の音量を入力に合わせる強さ (0〜1、既定 0 = 何もしない) |
+| `rvcn_stream_set_quality(s, &quality)` | `engine.set_quality(quality)` | 即時。自然さの処理 (既定はすべて無効 = 従来の出力とビット単位で同じ)。`steady_sola` は全バックエンド、`coherent` / `unvoiced_f0` / `adaptive_index` は CPU と DirectML だけ (ほかは `RVCN_ERR_UNSUPPORTED` で、何も変えない) |
+| `rvcn_stream_get_quality_snapshot(s, &snapshot)` | `engine.quality_snapshot(&mut snapshot)` | 直近のチャンクの接続位置と相関、フレームごとの index の距離・信頼度・混合率・protect、接続と音量の処理時間。推論も GPU からの読み戻しも追加しない |
 | `rvcn_stream_index_ms(s)` | `engine.index_ms()` | 直近のチャンクの index 検索 + 混合 (ms) |
 | `rvcn_stream_resample_ms(s)` | `engine.resample_ms()` | 直近のチャンクの周波数変換 (入力側 + 出力側、ms) |
 | `rvcn_backend_name(id)` / `rvcn_backend_status(id, reason, n)` | `rvcn::backends()` / `backend_status()` | バックエンドがこの環境で使えるか (使えない理由つき) |
@@ -345,7 +347,7 @@ F0 の履歴、クロスフェードの持ち越し、`rvcn_stream_position` の
   バインディングは起動時にこの値を照合し、違えば使わない (Rust の `Engine::new` は不一致をエラーにする)。
 - 構造体は先頭の `struct_size` (呼び出し側が `rvcn_stream_config_init` で受け取る) でも照合し、合わなければ `RVCN_ERR_ARG`。
 - 互換を保つ変更 (関数の追加、info 構造体の**末尾**への項目追加) では版を上げない。
-  版が同じでも、新しいヘッダには関数が増えていることがある (`rvcn_stream_set_loudness_follow` は版 5 の途中で追加)。
+  版が同じでも、新しいヘッダには関数が増えていることがある (`rvcn_stream_set_loudness_follow` と `rvcn_stream_set_quality` は版 5 の途中で追加)。
 - 共有ライブラリが公開するシンボルは `rvcn_*` だけ (`src/rvcn.map`、Windows は `RVCN_API`)。C++ の型は境界を渡らない。
 - 低レベル API (14 節) も同じ `RVCN_ABI_VERSION` に含まれる。
 

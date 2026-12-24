@@ -236,6 +236,61 @@ impl Default for rvcn_f0_snapshot {
     }
 }
 
+#[repr(C)]
+#[derive(Default, Clone, Copy, Debug)]
+pub struct rvcn_quality {
+    pub struct_size: u32,
+    pub unvoiced_f0: i32,
+    pub coherent: i32,
+    pub steady_sola: i32,
+    pub adaptive_index: f32,
+}
+
+pub const RVCN_QUALITY_SNAPSHOT_MAX_FRAMES: usize = 128;
+
+#[repr(C)]
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+pub struct rvcn_quality_frame {
+    pub index_distance: f32,
+    pub index_confidence: f32,
+    pub index_ratio: f32,
+    pub protect: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Debug)]
+pub struct rvcn_quality_snapshot {
+    pub struct_size: u32,
+    pub frame_count: u32,
+    pub hop_samples: u32,
+    pub sola_score: f32,
+    pub sola_offset_ms: f32,
+    pub reserved: f32,
+    pub chunk: i64,
+    pub first_sample: i64,
+    pub sola_ms: f64,
+    pub loudness_ms: f64,
+    pub frames: [rvcn_quality_frame; RVCN_QUALITY_SNAPSHOT_MAX_FRAMES],
+}
+
+impl Default for rvcn_quality_snapshot {
+    fn default() -> Self {
+        Self {
+            struct_size: std::mem::size_of::<Self>() as u32,
+            frame_count: 0,
+            hop_samples: 0,
+            sola_score: 0.0,
+            sola_offset_ms: 0.0,
+            reserved: 0.0,
+            chunk: 0,
+            first_sample: 0,
+            sola_ms: 0.0,
+            loudness_ms: 0.0,
+            frames: [rvcn_quality_frame::default(); RVCN_QUALITY_SNAPSHOT_MAX_FRAMES],
+        }
+    }
+}
+
 unsafe extern "C" {
     pub fn rvcn_abi_version() -> i32;
     pub fn rvcn_last_error(e: *const rvcn_engine) -> *const c_char;
@@ -301,6 +356,11 @@ unsafe extern "C" {
     pub fn rvcn_stream_get_times(s: *const rvcn_stream, t: *mut rvcn_times) -> i32;
     pub fn rvcn_stream_set_index(s: *mut rvcn_stream, index_ratio: f32, protect: f32) -> i32;
     pub fn rvcn_stream_set_loudness_follow(s: *mut rvcn_stream, amount: f32) -> i32;
+    pub fn rvcn_stream_set_quality(s: *mut rvcn_stream, quality: *const rvcn_quality) -> i32;
+    pub fn rvcn_stream_get_quality_snapshot(
+        s: *const rvcn_stream,
+        snapshot: *mut rvcn_quality_snapshot,
+    ) -> i32;
     pub fn rvcn_stream_index_ms(s: *const rvcn_stream) -> f64;
     pub fn rvcn_stream_resample_ms(s: *const rvcn_stream) -> f64;
     pub fn rvcn_probe_index(index_path: *const c_char, info: *mut rvcn_index_info) -> i32;

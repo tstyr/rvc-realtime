@@ -82,21 +82,23 @@ Both versions also download the shared models needed for conversion on the first
 
 ### 1. Download and start
 
-This is how to get the Windows build of this fork (tstyr/rvc-realtime). **No release is published yet.** For now, use the ZIP
-that GitHub Actions builds.
+This is how to get the Windows build of this fork (tstyr/rvc-realtime). Download the ZIP from the
+[latest release](https://github.com/tstyr/rvc-realtime/releases/latest).
 
 You need 64-bit Windows 10 / 11, a CPU with AVX2, FMA and F16C, and the WebView2 runtime (part of Windows 11). No administrator
 rights are needed.
 
 #### Get the ZIP
 
-1. Sign in to GitHub and open the [runs of "Windows build"](https://github.com/tstyr/rvc-realtime/actions/workflows/build.yml).
-2. Open a successful run of the `main` branch and download `vcclient-windows-x86_64` under **Artifacts**. It is kept for 7 days.
-   If it has expired, [build from source](docs/development.md) (in Japanese).
+Download `vcclient-<version>-windows-x86_64.zip` under **Assets** of the [latest release](https://github.com/tstyr/rvc-realtime/releases/latest). You do not need to sign in.
+
+To try changes that are not released yet, sign in to GitHub, open a successful run of the `main` branch under
+["Windows build"](https://github.com/tstyr/rvc-realtime/actions/workflows/build.yml) and download `vcclient-windows-x86_64` under
+**Artifacts**. It is kept for 7 days.
 
 #### Way A: extract and run
 
-1. Use "Extract All" on the downloaded ZIP. It contains `vcclient-<version>-windows-x86_64.zip`; extract that one too.
+1. Use "Extract All" on the downloaded ZIP. A ZIP from **Artifacts** contains `vcclient-<version>-windows-x86_64.zip`; extract that one too.
 2. Double-click `vcclient-app.exe` in the extracted folder.
 
 #### Way B: use the installer
@@ -106,12 +108,12 @@ entry. Its messages are in Japanese. Get this repository (`git clone`, or "Code"
 that folder.
 
 ```powershell
-.\tools\setup\install.ps1 -ZipPath "$env:USERPROFILE\Downloads\vcclient-windows-x86_64.zip"
+.\tools\setup\install.ps1
 ```
 
-- The downloaded ZIP can be given as it is. With `-ZipPath` the SHA-256 is printed, not checked against anything.
-- Once a release is published, running it without arguments downloads the newest one, checks its SHA-256 and installs it.
+- Without arguments it downloads the latest release, checks its SHA-256 and installs it.
   The SHA-256 comes from the same release, so it catches a damaged download, not a compromised release.
+- To use a ZIP you already have, add `-ZipPath <path to the ZIP>`. The SHA-256 is then printed, not checked against anything.
 - Update the same way. If an update fails, the old version stays. Quit VCClient first.
 - `-InstallDir <folder>` changes the location and `-NoShortcut` skips the shortcut.
 - `-Uninstall` removes the program and the shortcut. Models and settings (`%APPDATA%\vcclient`) are kept.
@@ -177,6 +179,8 @@ No voice model is included. Prepare one in either way:
 | Chunk length | The length converted at a time. Shorter means less delay and more load |
 | Context length | How much preceding audio the conversion looks at. Longer is more stable and costs more |
 | Follow input loudness | How closely the loudness of the converted voice follows the input (0 to 1). 0 (the default) leaves it alone. Raise it when quiet speech or fading word endings sound flat. The higher it is, the more the level of breaths and room noise also shows |
+| Voice quality preset | Sets the chunk length, the context length and the natural voice processing together. Original adds nothing. Natural gives consonants and breaths no pitch and lowers the index ratio for sounds that are far from the index. Natural High Quality has more delay, Low Latency less. The values are provisional: they come from measurements and from one person listening to one recording. Compare with Original on your own voice |
+| Natural voice processing | Switches each kind of processing on its own. The two marked as experimental (the joins between chunks) made the level steadier in measurements but were not preferred by ear |
 
 Per-model settings are saved to the selected model when you change them. Conversion keeps up without dropouts
 when the processing time in "Performance" stays below the chunk length.

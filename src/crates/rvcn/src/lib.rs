@@ -257,6 +257,61 @@ pub struct Times {
 #[derive(Clone, Debug, Default)]
 pub struct F0Snapshot(sys::rvcn_f0_snapshot);
 
+/// 変換の自然さに関わる任意の処理 (`include/rvcn/quality.hpp`)。既定はすべて無効で、変換結果は 1 ビットも変わらない。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Quality {
+    /// 無声フレームの F0 を、前後の補間値ではなく 0 Hz にする (RVC 公式と同じ)。
+    pub unvoiced_f0: bool,
+    /// 乱数とサイン音源の位相を、推論の窓をまたいで続ける。
+    pub coherent: bool,
+    /// SOLA の接続位置を、明らかに良い位置があるときだけ動かす。
+    pub steady_sola: bool,
+    /// index の混合率を、近傍までの距離に応じて下げる強さ (0〜1)。
+    pub adaptive_index: f32,
+}
+
+impl Quality {
+    /// 接続位置の処理だけを残したもの (ほかは CPU と DirectML だけが対応)。
+    pub fn steady_only(self) -> Self {
+        Self {
+            steady_sola: self.steady_sola,
+            ..Self::default()
+        }
+    }
+}
+
+/// Caller-owned storage for the join and the index use of the last chunk.
+#[derive(Clone, Debug, Default)]
+pub struct QualitySnapshot(sys::rvcn_quality_snapshot);
+
+impl QualitySnapshot {
+    /// 0: no chunk yet.
+    pub fn chunk(&self) -> i64 {
+        self.0.chunk
+    }
+    pub fn sola_score(&self) -> f32 {
+        self.0.sola_score
+    }
+    pub fn sola_offset_ms(&self) -> f32 {
+        self.0.sola_offset_ms
+    }
+    pub fn sola_ms(&self) -> f64 {
+        self.0.sola_ms
+    }
+    pub fn loudness_ms(&self) -> f64 {
+        self.0.loudness_ms
+    }
+    /// 16 kHz input coordinate of the first index frame; the others follow every 10 ms.
+    pub fn first_sample(&self) -> i64 {
+        self.0.first_sample
+    }
+    /// Empty when the index was not searched.
+    pub fn frames(&self) -> &[sys::rvcn_quality_frame] {
+        let count = (self.0.frame_count as usize).min(self.0.frames.len());
+        &self.0.frames[..count]
+    }
+}
+
 #[repr(C)]
 pub struct FeatureSnapshot {
     struct_size: u32,
@@ -1029,6 +1084,26 @@ impl Engine {
     pub fn set_loudness_follow(&mut self, amount: f32) -> Result<()> {
         // SAFETY: raw は有効。
         check(unsafe { sys::rvcn_stream_set_loudness_follow(self.raw.as_ptr(), amount) })
+    }
+
+    /// 自然さに関わる処理の切り替え。次のチャンクから有効で、[`Engine::reset`] では変わらない。CPU と DirectML 以外では
+    /// `steady_sola` だけが使え、ほかを有効にすると [`Error::Unsupported`] (何も変わらない)。
+    pub fn set_quality(&mut self, quality: Quality) -> Result<()> {
+        let q = sys::rvcn_quality {
+            struct_size: std::mem::size_of::<sys::rvcn_quality>() as u32,
+            unvoiced_f0: quality.unvoiced_f0.into(),
+            coherent: quality.coherent.into(),
+            steady_sola: quality.steady_sola.into(),
+            adaptive_index: quality.adaptive_index,
+        };
+        // SAFETY: raw は有効。q はこの呼び出しの間だけ読まれる。
+        check(unsafe { sys::rvcn_stream_set_quality(self.raw.as_ptr(), &q) })
+    }
+
+    /// Copy what the last chunk left behind (join, index use), without another inference or readback.
+    pub fn quality_snapshot(&self, snapshot: &mut QualitySnapshot) -> Result<()> {
+        // SAFETY: this stream is live and snapshot owns a correctly sized writable C buffer.
+        check(unsafe { sys::rvcn_stream_get_quality_snapshot(self.raw.as_ptr(), &mut snapshot.0) })
     }
 
     /// 直近のチャンクでの index 検索 + 混合の時間 (ms)。検索しなかったときは 0。

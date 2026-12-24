@@ -55,6 +55,29 @@ export const ja: Dict = {
   tuning: "チューニング",
   modelParameters: "選択中のモデルのパラメータ",
   pitchShift: "ピッチシフト (半音)",
+  qualityPreset: "音質プリセット",
+  qualityPresetHelp:
+    "このモデルのチャンク長、コンテキスト長、自然さの処理をまとめて設定します。音程、インデックス、話者、共通の設定は変えません。値は計測と少数の試聴で選んだ暫定値です。",
+  presetOriginal: "Original (追加の処理なし)",
+  presetNatural: "Natural",
+  presetHigh: "Natural High Quality (遅延が増えます)",
+  presetLow: "Low Latency (低遅延)",
+  presetSinging: "Singing (歌唱)",
+  presetCustom: "個別の設定",
+  naturalVoice: "自然さの処理",
+  coherentChunks: "雑音と位相の連続 (実験機能)",
+  coherentChunksHelp:
+    "声の元になる雑音と位相をチャンクの間で引き継ぎ、重なる部分をそろえます。CPU と DirectML で働きます。試聴では改善を確認できていません。聴き比べて選んでください。",
+  steadySola: "接続位置の安定化 (実験機能)",
+  steadySolaHelp:
+    "明らかに良い位置があるときだけチャンクの接続位置を動かします。息や子音の音量がつなぎ目で落ち込むことも防ぎます。試聴では改善を確認できていません。聴き比べて選んでください。",
+  unvoicedF0: "無声区間の F0 を 0 にする",
+  unvoicedF0Help:
+    "子音や息の区間で、補間した音程の代わりに 0 Hz をモデルに渡します (公式の RVC と同じ)。CPU と DirectML で働きます。",
+  adaptiveIndex: "適応インデックス",
+  adaptiveIndexHelp:
+    "インデックスのどの特徴からも遠いフレームで、混合率を下げます。インデックスのあるモデルで、混合率が 0 より大きいときだけ働きます。",
+  qualityBackendNote: "選択中のエンジンでは「接続位置の安定化」だけが働きます。",
   indexRatio: "インデックス比率",
   indexMissing: "このモデルにはインデックスがありません。",
   protect: "プロテクト (0.5 = 無効)",

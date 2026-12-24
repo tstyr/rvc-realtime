@@ -82,7 +82,7 @@ v3 是重写的版本，与 v2 及更早版本的设置、数据和 API 不兼�
 
 ### 1. 下载并启动
 
-> **本分支 (tstyr/rvc-realtime) 尚未发布任何版本。** 下面的链接指向上游版本。获取本分支的方法请参阅 [README_en.md](README_en.md)。
+> **本分支 (tstyr/rvc-realtime，仅 Windows) 的版本: [Releases](https://github.com/tstyr/rvc-realtime/releases/latest)。** 下面的链接指向上游版本。详情请参阅 [README_en.md](README_en.md)。
 
 从 [Releases](https://github.com/w-okada/voice-changer/releases) 获取适用于您的 OS 的下载包并解压。
 

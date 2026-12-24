@@ -2596,6 +2596,7 @@ struct Worker {
     applied_speaker: u32,
     applied_index: (f32, f32),
     applied_loudness: f32,
+    applied_quality: rvcn::Quality,
     /// GPU が失敗したときの続け方と、それが当てはまる (開始の回, 設定どおりのエンジンの条件)、最後の失敗の内容。
     recovery: Recovery,
     recovery_for: Option<(u64, EngineKey)>,
@@ -2657,6 +2658,7 @@ impl Worker {
             applied_speaker: 0,
             applied_index: (0.0, 0.5),
             applied_loudness: 0.0,
+            applied_quality: rvcn::Quality::default(),
             recovery: Recovery::default(),
             recovery_for: None,
             gpu_error: String::new(),
@@ -3528,6 +3530,7 @@ impl Worker {
                         d.model_settings.protect as f32,
                     );
                     self.applied_loudness = 0.0; // 新しいエンジンは「合わせない」から始まる
+                    self.applied_quality = rvcn::Quality::default();
                     self.rates = (info.in_sample_rate, info.out_sample_rate);
                     self.pass = None;
                     self.formant = None;
@@ -3618,6 +3621,10 @@ impl Worker {
             let loudness = d.global.loudness_follow as f32;
             if loudness != self.applied_loudness && engine.set_loudness_follow(loudness).is_ok() {
                 self.applied_loudness = loudness;
+            }
+            let quality = d.model_settings.quality();
+            if quality != self.applied_quality && apply_quality(engine, quality).is_ok() {
+                self.applied_quality = quality;
             }
         }
         self.shared.port.set_input_enabled(
@@ -4095,6 +4102,21 @@ impl Worker {
         self.monitor = None;
         self.engine = None;
         self.sleep = None;
+    }
+}
+
+/// 自然さの処理を反映する。バックエンドが対応しない組み合わせなら、どこでも使える接続位置の処理だけを残す。
+fn apply_quality(engine: &mut rvcn::Engine, quality: rvcn::Quality) -> rvcn::Result<()> {
+    match engine.set_quality(quality) {
+        Err(rvcn::Error::Unsupported(message)) => {
+            log_warn!(
+                "engine",
+                "quality options limited to steady_sola: {}",
+                message
+            );
+            engine.set_quality(quality.steady_only())
+        }
+        result => result,
     }
 }
 

@@ -82,7 +82,7 @@ v3 написана заново. Она несовместима с настр�
 
 ### 1. Скачивание и запуск
 
-> **У этого форка (tstyr/rvc-realtime) пока нет опубликованных релизов.** Ссылка ниже ведёт на исходный (upstream) проект. Как получить этот форк, см. [README_en.md](README_en.md).
+> **Релизы этого форка (tstyr/rvc-realtime, только Windows): [Releases](https://github.com/tstyr/rvc-realtime/releases/latest).** Ссылка ниже ведёт на исходный (upstream) проект. Подробности в [README_en.md](README_en.md).
 
 Скачайте дистрибутив для своей OS со страницы [Releases](https://github.com/w-okada/voice-changer/releases) и распакуйте его.
 

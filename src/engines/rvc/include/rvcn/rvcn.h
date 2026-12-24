@@ -358,6 +358,43 @@ RVCN_API int rvcn_stream_set_index(rvcn_stream* s, float index_ratio, float prot
 /* How much the loudness of the output follows that of the input, from the next chunk.  0 (default): not at all, the
  * output is the one of the model.  1: completely.  (1 - rms_mix_rate of the official RVC.)  Kept by a reset. */
 RVCN_API int rvcn_stream_set_loudness_follow(rvcn_stream* s, float amount);
+/* Optional changes to the conversion that aim at a more natural voice (what each one does: include/rvcn/quality.hpp).
+ * All zero (default): the conversion of the official RVC.  From the next chunk, kept by a reset.
+ * steady_sola works on every backend; the others need the CPU or DirectML backend (RVCN_ERR_UNSUPPORTED otherwise, and
+ * nothing is changed).  unvoiced_f0 has no effect on models without F0, adaptive_index none without an index or with
+ * index_ratio 0. */
+typedef struct rvcn_quality {
+  uint32_t struct_size;    /* caller sets sizeof(rvcn_quality) */
+  int32_t unvoiced_f0;     /* 1: unvoiced frames get 0 Hz instead of an interpolated pitch */
+  int32_t coherent;        /* 1: noise and sine phase continue from window to window */
+  int32_t steady_sola;     /* 1: keep the join position unless another one is clearly better */
+  float adaptive_index;    /* 0..1: how much the share of the index follows the distance of the hits */
+} rvcn_quality;
+RVCN_API int rvcn_stream_set_quality(rvcn_stream* s, const rvcn_quality* quality);
+
+enum { RVCN_QUALITY_SNAPSHOT_MAX_FRAMES = 128 };
+typedef struct rvcn_quality_frame {
+  float index_distance;    /* mean distance of the hits in units of the typical distance inside the index; 0: no hit */
+  float index_confidence;  /* 0..1, derived from index_distance */
+  float index_ratio;       /* share of the index in the features given to the synthesizer */
+  float protect;           /* factor protect alone puts on index_ratio (1: not applied) */
+} rvcn_quality_frame;
+typedef struct rvcn_quality_snapshot {
+  uint32_t struct_size;    /* caller sets sizeof(rvcn_quality_snapshot) */
+  uint32_t frame_count;    /* valid entries in frames; 0 when the index was not searched */
+  uint32_t hop_samples;    /* 160 */
+  float sola_score;        /* normalised correlation at the join, -1..1; 0 when there was nothing to compare */
+  float sola_offset_ms;
+  float reserved;
+  int64_t chunk;           /* chunk number since creation / last reset, 0: none yet */
+  int64_t first_sample;    /* 16 kHz input coordinate of frames[0] */
+  double sola_ms;          /* time of the join and of the loudness step in the last chunk */
+  double loudness_ms;
+  rvcn_quality_frame frames[RVCN_QUALITY_SNAPSHOT_MAX_FRAMES];
+} rvcn_quality_snapshot;
+/* Copies what the last chunk left behind; no inference, no readback.  sola_* on every backend, frames on the CPU and
+ * DirectML backends with an index. */
+RVCN_API int rvcn_stream_get_quality_snapshot(const rvcn_stream* s, rvcn_quality_snapshot* snapshot);
 /* Times of the last converted chunk (ms): hubert / f0 / synth as reported by the backend (0 for single-graph GPU
  * forms); total_ms = everything the stream did for that chunk (input conversion, model, SOLA, output conversion);
  * calls = chunks converted since creation. */

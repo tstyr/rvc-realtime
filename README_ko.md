@@ -82,7 +82,7 @@ v3는 새로 작성한 버전입니다. v2 이전의 설정, 데이터, API와�
 
 ### 1. 내려받아 실행하기
 
-> **이 포크(tstyr/rvc-realtime)는 아직 릴리스를 공개하지 않았습니다.** 아래 링크는 원본(upstream) 버전입니다. 이 포크를 받는 방법은 [README_en.md](README_en.md)를 참고하세요.
+> **이 포크(tstyr/rvc-realtime, Windows 전용)의 릴리스: [Releases](https://github.com/tstyr/rvc-realtime/releases/latest).** 아래 링크는 원본(upstream) 버전입니다. 자세한 내용은 [README_en.md](README_en.md)를 참고하세요.
 
 [Releases](https://github.com/w-okada/voice-changer/releases)에서 사용하는 OS에 맞는 파일을 내려받아 압축을 풉니다.
 

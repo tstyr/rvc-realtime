@@ -54,6 +54,29 @@ export const en = {
   tuning: "Tuning",
   modelParameters: "Selected model parameters",
   pitchShift: "Pitch shift (semitones)",
+  qualityPreset: "Voice quality preset",
+  qualityPresetHelp:
+    "Sets the chunk length, the context length and the natural voice processing of this model. Pitch, index, speaker and the common settings stay as they are. The values are provisional: they were chosen from measurements and a small listening test.",
+  presetOriginal: "Original (no added processing)",
+  presetNatural: "Natural",
+  presetHigh: "Natural High Quality (more delay)",
+  presetLow: "Low Latency",
+  presetSinging: "Singing",
+  presetCustom: "Custom",
+  naturalVoice: "Natural voice processing",
+  coherentChunks: "Continue noise and phase (experimental)",
+  coherentChunksHelp:
+    "Carries the noise and the phase of the voice source from one chunk to the next, so that the overlapping parts match. Works on the CPU and DirectML. Listening did not confirm a gain; compare by ear.",
+  steadySola: "Steady joins (experimental)",
+  steadySolaHelp:
+    "Moves the join between chunks only when another position is clearly better, and keeps the level of breaths and consonants from dropping at the joins. Listening did not confirm a gain; compare by ear.",
+  unvoicedF0: "Unvoiced F0 = 0",
+  unvoicedF0Help:
+    "Gives the model 0 Hz instead of an interpolated pitch in consonants and breaths, as the official RVC does. Works on the CPU and DirectML.",
+  adaptiveIndex: "Adaptive index",
+  adaptiveIndexHelp:
+    "Lowers the index ratio in frames that are far from everything in the index. It has an effect only when the model has an index and the index ratio is above 0.",
+  qualityBackendNote: "With the selected engine only “Steady joins” has an effect.",
   indexRatio: "Index ratio",
   indexMissing: "This model has no index.",
   protect: "Protect (0.5 = off)",

@@ -56,6 +56,29 @@ export const de: Dict = {
   tuning: "Feinabstimmung",
   modelParameters: "Parameter des ausgewählten Modells",
   pitchShift: "Tonhöhenverschiebung (Halbtöne)",
+  qualityPreset: "Klangvoreinstellung",
+  qualityPresetHelp:
+    "Stellt Chunk-Länge, Kontextlänge und die Verarbeitung für eine natürliche Stimme bei diesem Modell ein. Tonhöhe, Index, Sprecher und die allgemeinen Einstellungen bleiben unverändert. Die Werte sind vorläufig: Sie beruhen auf Messungen und einem kleinen Hörtest.",
+  presetOriginal: "Original (keine zusätzliche Verarbeitung)",
+  presetNatural: "Natural",
+  presetHigh: "Natural High Quality (mehr Verzögerung)",
+  presetLow: "Low Latency",
+  presetSinging: "Singing (Gesang)",
+  presetCustom: "Eigene Einstellung",
+  naturalVoice: "Verarbeitung für eine natürliche Stimme",
+  coherentChunks: "Rauschen und Phase fortsetzen (experimentell)",
+  coherentChunksHelp:
+    "Übernimmt Rauschen und Phase der Stimmquelle von einem Chunk in den nächsten, damit die überlappenden Teile zusammenpassen. Funktioniert mit CPU und DirectML. Beim Anhören war kein Gewinn feststellbar; bitte nach Gehör vergleichen.",
+  steadySola: "Stabile Übergänge (experimentell)",
+  steadySolaHelp:
+    "Verschiebt den Übergang zwischen Chunks nur, wenn eine andere Stelle deutlich besser ist, und verhindert, dass Atem und Konsonanten an den Übergängen leiser werden. Beim Anhören war kein Gewinn feststellbar; bitte nach Gehör vergleichen.",
+  unvoicedF0: "F0 = 0 ohne Stimme",
+  unvoicedF0Help:
+    "Gibt dem Modell bei Konsonanten und Atem 0 Hz statt einer interpolierten Tonhöhe, wie das offizielle RVC. Funktioniert mit CPU und DirectML.",
+  adaptiveIndex: "Adaptiver Index",
+  adaptiveIndexHelp:
+    "Senkt den Index-Anteil in Frames, die von allem im Index weit entfernt sind. Wirkt nur, wenn das Modell einen Index hat und der Index-Anteil über 0 liegt.",
+  qualityBackendNote: "Mit der gewählten Engine wirkt nur „Stabile Übergänge“.",
   indexRatio: "Index-Anteil",
   indexMissing: "Dieses Modell hat keinen Index.",
   protect: "Schutz (0.5 = aus)",

@@ -75,6 +75,7 @@ pub(super) async fn capabilities(
         "replay_formant": true,
         "replay_processed_wave": true,
         "replay_window": true,
+        "replay_quality": true,
         "live_waves": true,
         "live_workspace": { "version": 1, "modules": ["pitch", "f0", "index", "performance", "logs", "spectrogram", "buffers", "waveform"] },
         "replay_layers": { "cpu": (0..=16).collect::<Vec<_>>(), "directml": [12] },

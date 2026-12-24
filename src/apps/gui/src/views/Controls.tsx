@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import type { AudioDevice, DeviceError, ExclusiveInfo } from "../api/types";
+import type { AudioDevice, DeviceError, ExclusiveInfo, ModelSettings } from "../api/types";
 import { FieldRow, Rows, Slider } from "../components/Slider";
 import { Tip } from "../components/Tip";
+import { currentPreset, PRESET_IDS, PRESETS, qualityOf } from "../quality";
 import { actions, useStore, useT } from "../store";
 
 /**
@@ -606,6 +607,105 @@ export function GainsCard() {
   );
 }
 
+const presetLabels = {
+  original: "presetOriginal",
+  natural: "presetNatural",
+  high: "presetHigh",
+  low: "presetLow",
+  singing: "presetSinging",
+} as const;
+
+/** 音質プリセット。違う項目だけを送るので、チャンク長などが同じならエンジンは作り直さない。 */
+function PresetRow({ settings, disabled }: { settings: ModelSettings; disabled: boolean }) {
+  const t = useT();
+  const preset = currentPreset(settings);
+  return (
+    <FieldRow label={t("qualityPreset")} note={t("qualityPresetHelp")}>
+      {(labelId) => (
+        <select
+          value={preset ?? "custom"}
+          aria-labelledby={labelId}
+          disabled={disabled}
+          data-testid="quality-preset"
+          onChange={(e) => {
+            const id = PRESET_IDS.find((name) => name === e.target.value);
+            if (!id) return;
+            const now = { ...settings, ...qualityOf(settings) };
+            const keys = Object.keys(PRESETS[id]) as (keyof (typeof PRESETS)[typeof id])[];
+            const changed = keys.filter((key) => PRESETS[id][key] !== now[key]);
+            if (changed.length)
+              void actions.patch(Object.fromEntries(changed.map((key) => [key, PRESETS[id][key]])));
+          }}
+        >
+          {PRESET_IDS.map((id) => (
+            <option key={id} value={id}>
+              {t(presetLabels[id])}
+            </option>
+          ))}
+          {preset === null ? <option value="custom">{t("presetCustom")}</option> : null}
+        </select>
+      )}
+    </FieldRow>
+  );
+}
+
+/** 自然さの処理を 1 つずつ切り替える。モデルごとに保存し、変換中もすぐに反映する。 */
+function NaturalVoice({
+  settings,
+  disabled,
+  hasF0,
+  hasIndex,
+}: {
+  settings: ModelSettings;
+  disabled: boolean;
+  hasF0: boolean;
+  hasIndex: boolean;
+}) {
+  const t = useT();
+  const backend = useStore((s) => s.settings?.global.backend);
+  const full = backend === "cpu" || backend === "directml";
+  const quality = qualityOf(settings);
+  const rows = [
+    { key: "coherent_chunks", label: "coherentChunks", note: "coherentChunksHelp", usable: full },
+    { key: "steady_sola", label: "steadySola", note: "steadySolaHelp", usable: true },
+    { key: "unvoiced_f0", label: "unvoicedF0", note: "unvoicedF0Help", usable: full && hasF0 },
+  ] as const;
+  return (
+    <details className="stack" data-testid="natural-voice">
+      <summary>{t("naturalVoice")}</summary>
+      {full ? null : <p className="muted small">{t("qualityBackendNote")}</p>}
+      <Rows>
+        {rows.map(({ key, label, note, usable }) => (
+          <FieldRow key={key} label={t(label)} note={t(note)}>
+            {(labelId) => (
+              <input
+                type="checkbox"
+                aria-labelledby={labelId}
+                data-testid={key.replace("_", "-")}
+                checked={quality[key]}
+                disabled={disabled || !usable}
+                onChange={(e) => void actions.patch({ [key]: e.target.checked })}
+              />
+            )}
+          </FieldRow>
+        ))}
+        <Slider
+          label={t("adaptiveIndex")}
+          note={t("adaptiveIndexHelp")}
+          value={quality.adaptive_index}
+          min={0}
+          max={1}
+          step={0.05}
+          digits={2}
+          disabled={disabled || !full || !hasIndex || settings.index_ratio === 0}
+          testId="adaptive-index"
+          onChange={(x) => void actions.patch({ adaptive_index: x })}
+        />
+      </Rows>
+    </details>
+  );
+}
+
 /** 選択中のモデルごとの設定。 */
 export function TuningCard() {
   const t = useT();
@@ -638,6 +738,7 @@ export function TuningCard() {
         <h3>{t("modelParameters")}</h3>
         {off ? <p className="muted">{t("selectModelFirst")}</p> : null}
         <Rows>
+          {ms?.steady_sola !== undefined ? <PresetRow settings={ms} disabled={off} /> : null}
           <Slider
             label={t("pitchShift")}
             value={v.pitch_shift}
@@ -719,6 +820,14 @@ export function TuningCard() {
             </FieldRow>
           ) : null}
         </Rows>
+        {ms?.steady_sola !== undefined ? (
+          <NaturalVoice
+            settings={ms}
+            disabled={off}
+            hasF0={model?.has_f0 !== false}
+            hasIndex={model?.has_index === true}
+          />
+        ) : null}
       </div>
     </details>
   );
