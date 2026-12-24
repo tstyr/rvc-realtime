@@ -56,6 +56,29 @@ export const de: Dict = {
   tuning: "Feinabstimmung",
   modelParameters: "Parameter des ausgewählten Modells",
   pitchShift: "Tonhöhenverschiebung (Halbtöne)",
+  qualityPreset: "Klangvoreinstellung",
+  qualityPresetHelp:
+    "Stellt Chunk-Länge, Kontextlänge und die Verarbeitung für eine natürliche Stimme bei diesem Modell ein. Tonhöhe, Index, Sprecher und die allgemeinen Einstellungen bleiben unverändert. Die Werte sind vorläufig: Sie beruhen auf Messungen, nicht auf Hörtests.",
+  presetOriginal: "Original (keine zusätzliche Verarbeitung)",
+  presetNatural: "Natural",
+  presetHigh: "Natural High Quality (mehr Verzögerung)",
+  presetLow: "Low Latency",
+  presetSinging: "Singing (Gesang)",
+  presetCustom: "Eigene Einstellung",
+  naturalVoice: "Verarbeitung für eine natürliche Stimme",
+  coherentChunks: "Rauschen und Phase fortsetzen",
+  coherentChunksHelp:
+    "Übernimmt Rauschen und Phase der Stimmquelle von einem Chunk in den nächsten, damit die überlappenden Teile zusammenpassen. Funktioniert mit CPU und DirectML.",
+  steadySola: "Stabile Übergänge",
+  steadySolaHelp:
+    "Verschiebt den Übergang zwischen Chunks nur, wenn eine andere Stelle deutlich besser ist, und verhindert, dass Atem und Konsonanten an den Übergängen leiser werden.",
+  unvoicedF0: "F0 = 0 ohne Stimme (experimentell)",
+  unvoicedF0Help:
+    "Gibt dem Modell bei Konsonanten und Atem 0 Hz statt einer interpolierten Tonhöhe, wie das offizielle RVC. Messungen zeigten keinen klaren Gewinn; bitte nach Gehör vergleichen. Funktioniert mit CPU und DirectML.",
+  adaptiveIndex: "Adaptiver Index (experimentell)",
+  adaptiveIndexHelp:
+    "Senkt den Index-Anteil in Frames, die von allem im Index weit entfernt sind. Wirkt nur, wenn das Modell einen Index hat und der Index-Anteil über 0 liegt. Messungen zeigten keinen klaren Gewinn; bitte nach Gehör vergleichen.",
+  qualityBackendNote: "Mit der gewählten Engine wirkt nur „Stabile Übergänge“.",
   indexRatio: "Index-Anteil",
   indexMissing: "Dieses Modell hat keinen Index.",
   protect: "Schutz (0.5 = aus)",

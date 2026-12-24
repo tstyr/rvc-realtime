@@ -55,6 +55,28 @@ export const zh: Dict = {
   tuning: "调整",
   modelParameters: "所选模型的参数",
   pitchShift: "音高偏移 (半音)",
+  qualityPreset: "音质预设",
+  qualityPresetHelp:
+    "一次设置此模型的分块长度、上下文长度和自然度处理。音高、索引、说话人和通用设置保持不变。这些数值是根据测量选出的暂定值，未经试听调整。",
+  presetOriginal: "Original (无附加处理)",
+  presetNatural: "Natural",
+  presetHigh: "Natural High Quality (延迟增加)",
+  presetLow: "Low Latency (低延迟)",
+  presetSinging: "Singing (歌唱)",
+  presetCustom: "自定义",
+  naturalVoice: "自然度处理",
+  coherentChunks: "延续噪声与相位",
+  coherentChunksHelp:
+    "将声源的噪声与相位从一个分块延续到下一个分块，使重叠部分一致。适用于 CPU 和 DirectML。",
+  steadySola: "稳定拼接位置",
+  steadySolaHelp: "仅在另一位置明显更好时才移动分块的拼接位置，并避免气息声和辅音的音量在拼接处下降。",
+  unvoicedF0: "清音区间 F0 = 0 (实验功能)",
+  unvoicedF0Help:
+    "在辅音和气息区间向模型提供 0 Hz，而不是插值音高 (与官方 RVC 相同)。测量中未确认明显改善，请通过试听比较。适用于 CPU 和 DirectML。",
+  adaptiveIndex: "自适应索引 (实验功能)",
+  adaptiveIndexHelp:
+    "当某一帧与索引中的所有特征都相距较远时，降低索引比率。仅在模型有索引且比率大于 0 时生效。测量中未确认明显改善，请通过试听比较。",
+  qualityBackendNote: "使用当前引擎时，只有“稳定拼接位置”生效。",
   indexRatio: "索引比率",
   indexMissing: "此模型没有索引。",
   protect: "保护 (0.5 = 关闭)",

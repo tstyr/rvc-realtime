@@ -55,6 +55,29 @@ export const es: Dict = {
   tuning: "Ajuste fino",
   modelParameters: "Parámetros del modelo seleccionado",
   pitchShift: "Cambio de tono (semitonos)",
+  qualityPreset: "Ajuste de calidad de voz",
+  qualityPresetHelp:
+    "Configura la duración del bloque, la duración del contexto y el procesado de voz natural de este modelo. El tono, el índice, el hablante y los ajustes comunes no cambian. Los valores son provisionales: proceden de mediciones, no de pruebas de escucha.",
+  presetOriginal: "Original (sin procesado añadido)",
+  presetNatural: "Natural",
+  presetHigh: "Natural High Quality (más retardo)",
+  presetLow: "Low Latency",
+  presetSinging: "Singing (canto)",
+  presetCustom: "Personalizado",
+  naturalVoice: "Procesado de voz natural",
+  coherentChunks: "Continuidad de ruido y fase",
+  coherentChunksHelp:
+    "Pasa el ruido y la fase de la fuente de voz de un bloque al siguiente para que las partes solapadas coincidan. Funciona con CPU y DirectML.",
+  steadySola: "Uniones estables",
+  steadySolaHelp:
+    "Mueve la unión entre bloques solo si otra posición es claramente mejor y evita que baje el nivel de respiraciones y consonantes en las uniones.",
+  unvoicedF0: "F0 = 0 sin voz (experimental)",
+  unvoicedF0Help:
+    "Da al modelo 0 Hz en lugar de un tono interpolado en consonantes y respiraciones, como el RVC oficial. No se midió una mejora clara; compare de oído. Funciona con CPU y DirectML.",
+  adaptiveIndex: "Índice adaptativo (experimental)",
+  adaptiveIndexHelp:
+    "Reduce la proporción de índice en los fotogramas alejados de todo lo que hay en el índice. Solo actúa si el modelo tiene índice y la proporción es mayor que 0. No se midió una mejora clara; compare de oído.",
+  qualityBackendNote: "Con el motor seleccionado solo actúa «Uniones estables».",
   indexRatio: "Proporción de índice",
   indexMissing: "Este modelo no tiene índice.",
   protect: "Protección (0.5 = desactivada)",

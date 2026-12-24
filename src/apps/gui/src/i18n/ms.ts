@@ -55,6 +55,29 @@ export const ms: Dict = {
   tuning: "Penalaan",
   modelParameters: "Parameter model yang dipilih",
   pitchShift: "Anjakan pic (semiton)",
+  qualityPreset: "Pratetap kualiti suara",
+  qualityPresetHelp:
+    "Menetapkan panjang cebisan, panjang konteks dan pemprosesan suara semula jadi bagi model ini. Nada, indeks, penutur dan tetapan umum tidak berubah. Nilai ini sementara: dipilih daripada pengukuran, bukan ujian pendengaran.",
+  presetOriginal: "Original (tiada pemprosesan tambahan)",
+  presetNatural: "Natural",
+  presetHigh: "Natural High Quality (lebih lengah)",
+  presetLow: "Low Latency",
+  presetSinging: "Singing (nyanyian)",
+  presetCustom: "Tersuai",
+  naturalVoice: "Pemprosesan suara semula jadi",
+  coherentChunks: "Kesinambungan hingar dan fasa",
+  coherentChunksHelp:
+    "Membawa hingar dan fasa sumber suara dari satu cebisan ke cebisan berikutnya supaya bahagian yang bertindih sepadan. Berfungsi dengan CPU dan DirectML.",
+  steadySola: "Sambungan stabil",
+  steadySolaHelp:
+    "Mengalihkan sambungan antara cebisan hanya apabila kedudukan lain jelas lebih baik, dan mengelakkan aras nafas serta konsonan jatuh pada sambungan.",
+  unvoicedF0: "F0 = 0 tanpa suara (percubaan)",
+  unvoicedF0Help:
+    "Memberikan 0 Hz kepada model dan bukannya nada interpolasi bagi konsonan dan nafas, seperti RVC rasmi. Tiada peningkatan jelas diukur; bandingkan dengan mendengar. Berfungsi dengan CPU dan DirectML.",
+  adaptiveIndex: "Indeks adaptif (percubaan)",
+  adaptiveIndexHelp:
+    "Mengurangkan nisbah indeks pada bingkai yang jauh daripada semua kandungan indeks. Hanya berkesan jika model mempunyai indeks dan nisbahnya melebihi 0. Tiada peningkatan jelas diukur; bandingkan dengan mendengar.",
+  qualityBackendNote: "Dengan enjin yang dipilih, hanya “Sambungan stabil” berkesan.",
   indexRatio: "Nisbah indeks",
   indexMissing: "Model ini tiada indeks.",
   protect: "Perlindungan (0.5 = mati)",
