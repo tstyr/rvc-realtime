@@ -18,6 +18,7 @@
 #include "rvcn/backend_iface.h"
 #include "rvcn/loudness.hpp"
 #include "rvcn/pipeline.hpp"
+#include "rvcn/quality.hpp"
 #include "rvcn/resample.hpp"
 #include "rvcn/rvcn.h"
 #include "rvcn_internal.hpp"
@@ -34,6 +35,8 @@ void rvcn_directml_copy_f0(const void*, int64_t, rvcn_f0_snapshot&);
 bool rvcn_directml_copy_features(const void*, int64_t, rvcn_feature_snapshot&);
 int rvcn_directml_process_features(void*, const float*, const float*, float*, double*, char*, size_t,
                                    rvcn::debug::LayerCapture*);
+void rvcn_directml_set_quality(void*, const rvcn::Quality&);
+const rvcn::IndexMixer& rvcn_directml_mixer(const void*);
 #endif
 #ifdef RVCN_WITH_METAL
 extern "C" int rvcn_metal_create(const rvcn_backend_params*, rvcn_backend_instance*, char*, size_t);
@@ -277,6 +280,9 @@ struct rvcn_stream {
   std::vector<float> win, model_out, carry, fade;
   float index_ratio = 0.f, protect = 0.5f;
   float loudness = 0.f;                // 0: the converted audio keeps its own loudness
+  rvcn::Quality quality;
+  rvcn::SolaJoin join;                 // of the last chunk
+  double sola_ms = 0, loudness_ms = 0;
   std::vector<float> loudness_tmp;
   double index_ms = 0, resample_ms = 0;
   // sample-rate conversion and queues
@@ -366,6 +372,8 @@ void clear_state(rvcn_stream* s) {
   s->rs_in_acc = 0;
   s->flush_target = -1;
   s->last_chunk_valid = false;
+  s->join = {};
+  s->sola_ms = s->loudness_ms = 0;
 }
 
 // Room for n more samples at the tail of the output queue (moves the content to the front, grows if it must).
@@ -420,6 +428,7 @@ int run_chunk(rvcn_stream* s) {
   if (capture && capture->data.rows) capture->data.chunk = s->chunks + 1;
   // Loudness of the input, on the part of the window the model output belongs to (before SOLA, so that the tail kept
   // for the next crossfade is scaled as well)
+  const double t_loud = rvcn::now_ms();
   if (s->loudness > 0.f) {
     const int frames = int(s->loudness_tmp.size() / 2);
     rvcn::LoudnessFollow::apply(s->win.data() + (W - size_t(frames) * rvcn::LoudnessFollow::kInPerFrame), s->model_out.data(),
@@ -427,38 +436,23 @@ int run_chunk(rvcn_stream* s) {
   }
   // SOLA: among the sola+1 start positions pick the one whose first `xfade` samples correlate best with the tail
   // kept from the previous chunk, then crossfade (sin^2) into it.
-  const int chunk = s->chunk, xf = s->xfade, sola = s->sola;
+  const double t_sola = rvcn::now_ms();
+  s->loudness_ms = t_sola - t_loud;
+  const int chunk = s->chunk, xf = s->xfade;
   const float* tail = s->model_out.data();
   const float* carry = s->carry.data();
   float* out = s->conv.data();
-  int offset = 0;
-  float ce = 0.f;
-  for (int i = 0; i < xf; ++i) ce += carry[i] * carry[i];
-  if (ce > 1e-9f && sola > 0) {
-    float best = -3.4e38f, energy = 0.f;
-    for (int i = 0; i < xf; ++i) energy += tail[i] * tail[i];
-    for (int cand = 0; cand <= sola; ++cand) {
-      float dot = 0.f;
-      const float* seg = tail + cand;
-      for (int i = 0; i < xf; ++i) dot += seg[i] * carry[i];
-      const float score = dot / std::sqrt(energy * ce + 1e-8f);
-      if (score > best) {
-        best = score;
-        offset = cand;
-      }
-      if (cand < sola) {
-        energy += tail[cand + xf] * tail[cand + xf] - tail[cand] * tail[cand];
-        if (energy < 0.f) energy = 0.f;
-      }
-    }
-  }
-  const float* al = tail + offset;
+  s->join = rvcn::Sola::search(tail, carry, xf, s->sola, s->quality.steady, s->join.offset);
+  const float* al = tail + s->join.offset;
   for (int i = 0; i < xf; ++i) {
     const float w = s->fade[size_t(i)];
     out[i] = al[i] * w + carry[i] * (1.f - w);
   }
+  if (s->quality.steady && s->chunks > 0)
+    for (int i = 0; i < xf; ++i) out[i] *= rvcn::Sola::power(s->fade[size_t(i)], s->join.score);
   std::memcpy(out + xf, al + xf, sizeof(float) * size_t(chunk - xf));
   std::memcpy(s->carry.data(), al + chunk, sizeof(float) * size_t(xf));
+  s->sola_ms = rvcn::now_ms() - t_sola;
   // to the output rate, into the queue
   double rs_out_ms = 0;
   size_t made;
@@ -1062,6 +1056,66 @@ int rvcn_stream_set_loudness_follow(rvcn_stream* s, float amount) {
     return RVCN_ERR_ARG;
   }
   s->loudness = amount;
+  return RVCN_OK;
+}
+
+int rvcn_stream_set_quality(rvcn_stream* s, const rvcn_quality* q) {
+  if (!s || !q || q->struct_size != sizeof(rvcn_quality) || !(q->adaptive_index >= 0.f && q->adaptive_index <= 1.f)) {
+    seterr("rvcn_stream_set_quality: invalid argument or struct size (adaptive_index 0..1)");
+    return RVCN_ERR_ARG;
+  }
+  rvcn::Quality v;
+  v.unvoiced = q->unvoiced_f0 != 0;
+  v.coherent = q->coherent != 0;
+  v.steady = q->steady_sola != 0;
+  v.adaptive_index = q->adaptive_index;
+  if (s->info.backend == RVCN_BACKEND_CPU) {
+    auto& pipe = *static_cast<CpuBackend*>(s->be.self)->pipe;
+    pipe.quality = v;
+    pipe.mixer.adaptive = v.adaptive_index;
+  }
+#ifdef RVCN_WITH_DIRECTML
+  else if (s->info.backend == RVCN_BACKEND_DIRECTML) {
+    rvcn_directml_set_quality(s->be.self, v);
+  }
+#endif
+  else if (v.unvoiced || v.coherent || v.adaptive_index > 0.f) {
+    seterr("rvcn_stream_set_quality: only steady_sola is available on this backend");
+    return RVCN_ERR_UNSUPPORTED;
+  }
+  s->quality = v;
+  return RVCN_OK;
+}
+
+int rvcn_stream_get_quality_snapshot(const rvcn_stream* s, rvcn_quality_snapshot* out) {
+  if (!s || !out || out->struct_size != sizeof(rvcn_quality_snapshot)) {
+    seterr("rvcn_stream_get_quality_snapshot: invalid argument or struct size");
+    return RVCN_ERR_ARG;
+  }
+  std::memset(out, 0, sizeof *out);
+  out->struct_size = sizeof *out;
+  out->hop_samples = 160;
+  if (!s->last_chunk_valid) return RVCN_OK;
+  out->chunk = s->chunks;
+  out->sola_score = s->join.score;
+  out->sola_offset_ms = float(s->join.offset * 1000.0 / s->be.sample_rate);
+  out->sola_ms = s->sola_ms;
+  out->loudness_ms = s->loudness_ms;
+  const rvcn::IndexMixer* mixer = nullptr;
+  if (s->info.backend == RVCN_BACKEND_CPU) mixer = &static_cast<const CpuBackend*>(s->be.self)->pipe->mixer;
+#ifdef RVCN_WITH_DIRECTML
+  else if (s->info.backend == RVCN_BACKEND_DIRECTML) mixer = &rvcn_directml_mixer(s->be.self);
+#endif
+  if (!mixer || !mixer->active() || !mixer->queries_last) return RVCN_OK;
+  const int count = std::min(2 * mixer->queries_last, int(RVCN_QUALITY_SNAPSHOT_MAX_FRAMES));
+  const int first = 2 * (mixer->first_frame() + mixer->queries_last) - count;
+  for (int i = 0; i < count; ++i) {
+    const int query = (first + i) / 2 - mixer->first_frame();
+    out->frames[i] = {mixer->distance(query), mixer->confidence(query), mixer->ratio * mixer->share(first + i),
+                      mixer->protected_share(first + i)};
+  }
+  out->first_sample = s->chunks * s->block - s->window + int64_t(first) * 160;
+  out->frame_count = uint32_t(count);
   return RVCN_OK;
 }
 

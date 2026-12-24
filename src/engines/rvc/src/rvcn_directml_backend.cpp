@@ -124,6 +124,7 @@ int d_reset(void* self, char* err, size_t errn) {
   auto* b = static_cast<DirectmlBackend*>(self);
   return guarded(RVCN_ERR_RUNTIME, err, errn, [&] {
     b->be->reset_state();
+    b->sp->forget_previous();
     return int(RVCN_OK);
   });
 }
@@ -153,6 +154,16 @@ void d_destroy(void* self) {
 int rvcn_directml_process_features(void* self, const float* window, const float* feature, float* out,
                                    double* times, char* err, size_t errn, rvcn::debug::LayerCapture* capture) {
   return d_process_impl(self, window, feature, out, times, err, errn, capture);
+}
+
+void rvcn_directml_set_quality(void* self, const rvcn::Quality& quality) {
+  auto& pipe = *static_cast<DirectmlBackend*>(self)->sp;
+  pipe.quality = quality;
+  pipe.mixer.adaptive = quality.adaptive_index;
+}
+
+const rvcn::IndexMixer& rvcn_directml_mixer(const void* self) {
+  return static_cast<const DirectmlBackend*>(self)->sp->mixer;
 }
 
 void rvcn_directml_copy_f0(const void* self, int64_t window_start, rvcn_f0_snapshot& out) {
@@ -193,6 +204,7 @@ int create_once(const rvcn_backend_params* p, rvcn_backend_instance* out, int we
   po.f0_mode = p->f0_mode == RVCN_F0_FULL ? F0Mode::Full : F0Mode::Rolling;
   po.speaker = p->speaker;
   po.pitch = p->pitch_semitones;
+  po.quality_inputs = true;
   if (p->seed) po.seed = p->seed;
   b->dev = std::make_unique<dml::Device>(std::string(), p->device);
 #ifdef RVCN_TEST_HOOKS

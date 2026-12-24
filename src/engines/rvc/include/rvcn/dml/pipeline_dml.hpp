@@ -315,7 +315,8 @@ class DmlSinglePipeline {
   int T = 0, hubert_frames = 0, f0_samples = 0, f0_frames = 0, Tm = 0, sr = 0, out_samples = 0, out_total = 0;
   int n_speakers = 0;  // speakers of the model (the graph is compiled for opt.speaker)
   // unified runtime inputs; slot[u] says which graph (0 = g, 1 = g_h, 2 = g_c, 3 = g_r) and which runtime input of it
-  enum { U_WAVE, U_MEL, U_SHIFT, U_NOISE, U_RND, U_STATE, U_COUNT };
+  // U_QUALITY (only with PipelineOptions::quality_inputs): unvoiced on | phase on | phase in cycles, see quality.hpp
+  enum { U_WAVE, U_MEL, U_SHIFT, U_NOISE, U_RND, U_STATE, U_QUALITY, U_COUNT };
   struct Slot {
     int graph = -1, index = -1;
   };
@@ -339,6 +340,12 @@ class DmlSinglePipeline {
   bool index_mode = false;
   IndexMixer mixer;
   double ms_index = 0;  // last call
+  // may be changed between calls; the graph needs PipelineOptions::quality_inputs for `unvoiced` and the phase
+  Quality quality;
+  void forget_previous() {  // with the reset of the backend state
+    phase_.reset();
+    noise_kept_ = false;
+  }
   void set_index(std::shared_ptr<FeatureIndex> ix) {
     if (!split) throw std::runtime_error("single pipeline: the index needs the split form");
     index_mode = true;
@@ -510,6 +517,15 @@ class DmlSinglePipeline {
       slot[U_SHIFT] = {0, int(g.runtime_inputs())};
       X shift = g.input({1, 1, 1, 1});
       X fi = g.mul(F0Graph::interpolate(g, f0, f0_frames), Graph::strided(shift, {1, 1, n, 1}, {0, 0, 0, 0}));
+      X quality_in;
+      if (o.quality_inputs) {
+        slot[U_QUALITY] = {0, int(g.runtime_inputs())};
+        quality_in = g.input({1, 1, 1, 3});
+        // 1 - on * (1 - voiced): exactly 1 everywhere while the option is off
+        X off = g.scale(F0Graph::voiced(g, f0, f0_frames), -1.f, 1.f);
+        off = g.mul(off, Graph::strided(g.slice(quality_in, 3, 0, 1), {1, 1, n, 1}, {0, 0, 0, 0}));
+        fi = g.mul(fi, g.scale(off, -1.f, 1.f));
+      }
       X row = Graph::reshape(fi, {1, 1, 1, n});
       X pf, coarse;
       if (rolling) {
@@ -539,8 +555,11 @@ class DmlSinglePipeline {
       X pemb = F0Graph::embed(g, coarse, w.get("enc_p.emb_pitch.weight", {256, sy.hidden}), sy.hidden);
       slot[U_NOISE] = {0, int(g.runtime_inputs())};
       X noise = g.input({1, 1, u32(sy.Td), u32(sy.upp)});
+      X phase;
+      if (o.quality_inputs) phase = g.slice(quality_in, 3, 1, 2);
       X har = F0Graph::source(g, g.slice(pf, 3, u32(sy.dstart), u32(sy.Td)), noise, sy.sr, sy.upp,
-                              w.get("dec.m_source.l_linear.weight", {1, 1})[0], w.get("dec.m_source.l_linear.bias", {1})[0]);
+                              w.get("dec.m_source.l_linear.weight", {1, 1})[0], w.get("dec.m_source.l_linear.bias", {1})[0],
+                              o.quality_inputs ? &phase : nullptr, anchor() - sy.dstart);
       mark_f0 = mark_synth = int(g.nodes.size());
       X out;
       if (split) {
@@ -595,7 +614,10 @@ class DmlSinglePipeline {
   }
 
   // restart the internal noise generator (after warm-up calls, so that a stream starts from the seed)
-  void reseed() { rng_.seed(opt.seed); }
+  void reseed() {
+    rng_.seed(opt.seed);
+    forget_previous();
+  }
   size_t rnd_floats() const { return rnd_n_; }
   size_t noise_floats() const { return noise_n_; }
   const float* last_pitchf() const { return all_.data() + off_pitchf; }
@@ -623,14 +645,23 @@ class DmlSinglePipeline {
       rmvpe_->compute_mel(window + offset);
       if (capture) capture->capture(RVCN_LAYER_RMVPE_MEL, rmvpe_->mel(), f0_frames, Rmvpe::kMel, 160, offset);
     }
+    const size_t shift = size_t(opt.block_samples / 160);  // frames between two windows
+    const bool keep = quality.coherent && noise_kept_;
     if (!rnd) {
-      rng_.fill(rnd_.data(), rnd_n_);
+      if (keep) rng_.advance(rnd_.data(), rnd_n_, shift * size_t(synth_->inter));
+      else rng_.fill(rnd_.data(), rnd_n_);
       rnd = rnd_.data();
     }
     if (!noise && has_f0) {
-      rng_.fill(noise_.data(), noise_n_);
+      if (keep) rng_.advance(noise_.data(), noise_n_, shift * size_t(synth_->upp));
+      else rng_.fill(noise_.data(), noise_n_);
       noise = noise_.data();
     }
+    noise_kept_ = quality.coherent;
+    if (!quality.coherent) phase_.reset();
+    quality_in_[0] = quality.unvoiced ? 1.f : 0.f;
+    quality_in_[1] = phase_.valid() ? 1.f : 0.f;
+    quality_in_[2] = phase_.valid() ? float(phase_.target()) : 0.f;
     const int Tf = synth_->rnd_frames(), C = synth_->inter;
     for (int t = 0; t < Tf; ++t)
       for (int c = 0; c < C; ++c) rnd_t_[size_t(c) * Tf + t] = rnd[size_t(t) * C + c];
@@ -640,12 +671,19 @@ class DmlSinglePipeline {
     ptrs_[U_SHIFT] = has_f0 ? &shift_ : nullptr;
     ptrs_[U_NOISE] = has_f0 ? noise : nullptr;
     ptrs_[U_RND] = rnd_t_.data();
+    ptrs_[U_QUALITY] = quality_in_;
     ms_cpu = now_ms() - t0;
     be.run(ptrs_.data(), all_.data());
     std::memcpy(out, all_.data(), sizeof(float) * size_t(out_samples));
+    if (quality.coherent && has_f0)  // the pitch of this window is part of the output, nothing more is read back
+      phase_.finish(last_pitchf(), synth_->dstart, anchor(), int(shift), synth_->upp, sr);
   }
 
  private:
+  int anchor() const { return SourcePhase::anchor_frame(T, opt.skip_head, opt.block_samples / 160); }
+  SourcePhase phase_;        // Quality::coherent
+  bool noise_kept_ = false;  // rnd_ / noise_ belong to the previous window
+  float quality_in_[3] = {0.f, 0.f, 0.f};
   std::unique_ptr<Rmvpe> rmvpe_;
   std::shared_ptr<const RmvpePart> made_rmvpe_;
   std::unique_ptr<Synth> synth_;

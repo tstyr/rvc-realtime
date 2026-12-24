@@ -100,6 +100,7 @@ int main(int argc, char** argv) {
     const std::string rmvpe_path = a.count("rmvpe") ? a["rmvpe"] : std::string();
     po.f0_mode = a.count("f0") && a["f0"] == "full" ? F0Mode::Full : F0Mode::Rolling;
     po.pitch = a.count("pitch") ? std::atof(a["pitch"].c_str()) : 0.0;
+    po.quality_inputs = a.count("quality") > 0;  // Quality::unvoiced and the phase of Quality::coherent, single graph only
     const int calls = geti("calls", 3);
     const size_t off = size_t(geti("offset", 16000)), blk = size_t(po.block_samples), win_n = size_t(po.window_samples);
     const std::vector<float> wav = read_audio(a["wav"]);
@@ -113,6 +114,7 @@ int main(int argc, char** argv) {
     if (single) {
       spl = std::make_unique<dml::DmlSinglePipeline>(a["synth"], a["hubert"], rmvpe_path, po, pool, true, split);
       sbe = std::make_unique<RefSingle>(*spl);
+      spl->quality.unvoiced = spl->quality.coherent = cpu.quality.unvoiced = cpu.quality.coherent = po.quality_inputs;
       std::printf("# %s: nodes=%zu (+%zu +%zu) out_total=%d\n", split ? "three chained graphs (f0 on GPU)" : "single graph",
                   spl->g.nodes.size(), spl->g_h.nodes.size(), spl->g_c.nodes.size(), spl->out_total);
     }

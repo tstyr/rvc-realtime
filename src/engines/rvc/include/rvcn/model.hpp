@@ -67,6 +67,7 @@ class Synth {
   // Td = T - dstart (decoder buffer frames), dec_head = dstart - flow_head.
   int T = 0, head = 0, dstart = 0, flow_head = 0, dec_head = 0, Tf = 0, Td = 0;
   SynthOptions opt;
+  double source_phase = 0.0;  // cycles; phase of the sine source at the first decoded frame (0: official)
 
   double prof[P_COUNT] = {};
   double prof_enc[7] = {};  // emb, qkv, attention, conv_o+norm, ffn1, ffn2+norm, proj+z_p
@@ -793,8 +794,8 @@ class Synth {
     float* har = HAR_.p;
     const float two_pi = float(2.0 * M_PI);
     const float na_v = 0.003f, na_u = float(0.1 / 3.0);
-    double cum = 0.0;
-    float prev = 0.f;
+    double cum = source_phase;
+    float prev = std::fmod(float(cum), 1.0f);
     alignas(32) float ramp[8];
     // official semantics: the phase starts at the first decoded frame; exact tail: at frame 0
     const int first = opt.exact_tail ? 0 : dstart;

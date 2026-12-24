@@ -22,6 +22,7 @@
 #include "hubert.hpp"
 #include "index.hpp"
 #include "model.hpp"
+#include "quality.hpp"
 #include "rmvpe.hpp"
 
 namespace rvcn {
@@ -37,6 +38,7 @@ struct PipelineOptions {
   double pitch = 0.0;         // semitones
   bool half_hubert = true, half_rmvpe = true, half_synth = false;  // fp16 weight storage per stage
   uint64_t seed = 0x243F6A8885A308D3ull;
+  bool quality_inputs = false;  // GPU graphs only: build the inputs that Quality::unvoiced / coherent need
 };
 
 // xoshiro256++ and Box-Muller standard-normal generator (no allocation)
@@ -77,6 +79,13 @@ struct NormalRng {
       _mm256_storeu_ps(p + i, _mm256_mul_ps(_mm256_load_ps(r), simd::sin(ang)));
     }
   }
+  // Quality::coherent: the first n - shift numbers are the last ones of the previous call, only the rest is new.
+  // shift: a multiple of 8.
+  void advance(float* p, size_t n, size_t shift) {
+    if (shift >= n) return fill(p, n);
+    std::memmove(p, p + shift, sizeof(float) * (n - shift));
+    fill(p + (n - shift), shift);
+  }
 };
 
 class Pipeline {
@@ -92,6 +101,7 @@ class Pipeline {
   double ms_index = 0;                            // last call: index search + mix (not part of the three above)
   double load_ms[3] = {};                         // hubert, rmvpe, synth (parse + build)
   IndexMixer mixer;                               // mixer.ratio / mixer.protect may be changed between calls
+  Quality quality;                                // may be changed between calls
 
   Pipeline(const std::string& synth_path, const std::string& hubert_path, const std::string& rmvpe_path,
            const PipelineOptions& o, ThreadPool& pool)
@@ -162,6 +172,7 @@ class Pipeline {
     pitchf_ = ar_.floats(size_t(f0_frames + T));
     rnd_ = ar_.floats(size_t(synth_->rnd_frames()) * size_t(synth_->inter) + 8);
     noise_ = ar_.floats(size_t(synth_->noise_samples()) + 8);
+    voiced_ = static_cast<uint8_t*>(ar_.raw(size_t(f0_frames)));
     std::memset(pitch_, 0, sizeof(int32_t) * size_t(f0_frames + T));
     std::memset(pitchf_, 0, sizeof(float) * size_t(f0_frames + T));
     last_pitch_ = pitch_;  // models without F0 keep these all-zero buffers (verification dumps)
@@ -196,11 +207,17 @@ class Pipeline {
     std::memset(win_, 0, sizeof(float) * size_t(opt.window_samples));
     std::memset(cache_pitch_, 0, sizeof(int32_t) * kCache);
     std::memset(cache_pitchf_, 0, sizeof(float) * kCache);
+    phase_.reset();
+    noise_kept_ = false;
   }
 
   // Official get_f0_rmvpe post-processing + get_f0_post (coarse pitch), in the same precision:
   // interpolation and shift in fp64, mel quantisation in fp32.  f (Hz, 0 = unvoiced) is modified in place.
-  static void post_f0(double* f, int n, double pitch_semitones, int32_t* pitch_out, float* pitchf_out) {
+  // voiced (Quality::unvoiced; n entries, filled here): unvoiced frames get 0 Hz / coarse pitch 1 instead of the
+  // interpolated value.
+  static void post_f0(double* f, int n, double pitch_semitones, int32_t* pitch_out, float* pitchf_out,
+                      uint8_t* voiced = nullptr) {
+    if (voiced) voiced_frames(f, n, voiced);
     // np.interp over the unvoiced indices (edge values held outside the voiced range)
     int prev = -1;
     for (int i = 0; i < n; ++i) {
@@ -219,7 +236,7 @@ class Pipeline {
     const float mel_min = float(1127.0 * std::log(1.0 + 50.0 / 700.0));
     const float mel_rng = float(1127.0 * std::log(1.0 + 1100.0 / 700.0) - 1127.0 * std::log(1.0 + 50.0 / 700.0));
     for (int i = 0; i < n; ++i) {
-      const float v = float(f[i] * shift);
+      const float v = voiced && !voiced[i] ? 0.f : float(f[i] * shift);
       float m = 1127.0f * std::log(1.0f + v / 700.0f);
       if (m > 0.f) m = (m - mel_min) * 254.0f / mel_rng + 1.0f;
       if (m <= 1.f) m = 1.f;
@@ -282,20 +299,29 @@ class Pipeline {
       t2 = now_ms();
       ms_index = t2 - (t1 + ms_f0);
     }
+    const size_t shift = size_t(opt.block_samples / 160);  // frames between two windows
+    const bool keep = quality.coherent && noise_kept_;
     if (!rnd) {
-      fill_normal(rnd_, rnd_floats());
+      if (keep) rng_.advance(rnd_, rnd_floats(), shift * size_t(synth_->inter));
+      else fill_normal(rnd_, rnd_floats());
       rnd = rnd_;
     }
     if (!noise && has_f0) {
-      fill_normal(noise_, noise_floats());
+      if (keep) rng_.advance(noise_, noise_floats(), shift * size_t(samples_per_frame));
+      else fill_normal(noise_, noise_floats());
       noise = noise_;
     }
+    noise_kept_ = quality.coherent;
+    const int first = synth_->dstart, anchor = SourcePhase::anchor_frame(T, opt.skip_head, int(shift));
+    if (!quality.coherent) phase_.reset();
+    synth_->source_phase = has_f0 ? phase_.start(last_pitchf_, first, anchor, samples_per_frame, sr) : 0.0;
     synth_->infer(phone_, last_pitch_, last_pitchf_, rnd, noise, out, nullptr, nullptr, capture);
+    if (quality.coherent && has_f0) phase_.finish(last_pitchf_, first, anchor, int(shift), samples_per_frame, sr);
     ms_synth = now_ms() - t2;
   }
 
  private:
-  void post_f0() { post_f0(f0_, f0_frames, opt.pitch, pitch_, pitchf_); }
+  void post_f0() { post_f0(f0_, f0_frames, opt.pitch, pitch_, pitchf_, quality.unvoiced ? voiced_ : nullptr); }
   NormalRng rng_;
   void rng_seed(uint64_t seed) { rng_.seed(seed); }
   void fill_normal(float* p, size_t n) { rng_.fill(p, n); }
@@ -311,6 +337,9 @@ class Pipeline {
   int32_t *cache_pitch_ = nullptr, *pitch_ = nullptr;
   const int32_t* last_pitch_ = nullptr;
   const float* last_pitchf_ = nullptr;
+  uint8_t* voiced_ = nullptr;
+  SourcePhase phase_;        // Quality::coherent
+  bool noise_kept_ = false;  // rnd_ / noise_ belong to the previous window
 };
 
 }  // namespace rvcn
