@@ -57,7 +57,7 @@ export const ko: Dict = {
   pitchShift: "피치 시프트 (반음)",
   qualityPreset: "음질 프리셋",
   qualityPresetHelp:
-    "이 모델의 청크 길이, 컨텍스트 길이, 자연스러움 처리를 한꺼번에 설정합니다. 음높이, 인덱스, 화자, 공통 설정은 바꾸지 않습니다. 값은 측정으로 고른 임시 값이며 청취 평가로 조정한 것이 아닙니다.",
+    "이 모델의 청크 길이, 컨텍스트 길이, 자연스러움 처리를 한꺼번에 설정합니다. 음높이, 인덱스, 화자, 공통 설정은 바꾸지 않습니다. 값은 측정과 소규모 청취로 고른 임시 값입니다.",
   presetOriginal: "Original (추가 처리 없음)",
   presetNatural: "Natural",
   presetHigh: "Natural High Quality (지연 증가)",
@@ -65,18 +65,18 @@ export const ko: Dict = {
   presetSinging: "Singing (노래)",
   presetCustom: "개별 설정",
   naturalVoice: "자연스러움 처리",
-  coherentChunks: "잡음과 위상 이어 가기",
+  coherentChunks: "잡음과 위상 이어 가기 (실험 기능)",
   coherentChunksHelp:
-    "목소리의 바탕이 되는 잡음과 위상을 다음 청크로 이어, 겹치는 부분을 맞춥니다. CPU와 DirectML에서 동작합니다.",
-  steadySola: "연결 위치 안정화",
+    "목소리의 바탕이 되는 잡음과 위상을 다음 청크로 이어, 겹치는 부분을 맞춥니다. CPU와 DirectML에서 동작합니다. 청취에서 개선이 확인되지 않았으니 직접 들어 보고 고르세요.",
+  steadySola: "연결 위치 안정화 (실험 기능)",
   steadySolaHelp:
-    "분명히 더 나은 위치가 있을 때만 청크의 연결 위치를 옮기고, 숨소리와 자음의 음량이 이음매에서 줄어드는 것을 막습니다.",
-  unvoicedF0: "무성 구간 F0 = 0 (실험 기능)",
+    "분명히 더 나은 위치가 있을 때만 청크의 연결 위치를 옮기고, 숨소리와 자음의 음량이 이음매에서 줄어드는 것을 막습니다. 청취에서 개선이 확인되지 않았으니 직접 들어 보고 고르세요.",
+  unvoicedF0: "무성 구간 F0 = 0",
   unvoicedF0Help:
-    "자음과 숨소리 구간에서 보간한 음높이 대신 0 Hz를 모델에 전달합니다 (공식 RVC와 같음). 측정에서 뚜렷한 개선은 확인되지 않았으니 직접 들어 보고 고르세요. CPU와 DirectML에서 동작합니다.",
-  adaptiveIndex: "적응형 인덱스 (실험 기능)",
+    "자음과 숨소리 구간에서 보간한 음높이 대신 0 Hz를 모델에 전달합니다 (공식 RVC와 같음). CPU와 DirectML에서 동작합니다.",
+  adaptiveIndex: "적응형 인덱스",
   adaptiveIndexHelp:
-    "인덱스의 모든 특징에서 먼 프레임의 인덱스 비율을 낮춥니다. 모델에 인덱스가 있고 비율이 0보다 클 때만 동작합니다. 측정에서 뚜렷한 개선은 확인되지 않았으니 직접 들어 보고 고르세요.",
+    "인덱스의 모든 특징에서 먼 프레임의 인덱스 비율을 낮춥니다. 모델에 인덱스가 있고 비율이 0보다 클 때만 동작합니다.",
   qualityBackendNote: "선택한 엔진에서는 “연결 위치 안정화”만 동작합니다.",
   indexRatio: "인덱스 비율",
   indexMissing: "이 모델에는 인덱스가 없습니다.",

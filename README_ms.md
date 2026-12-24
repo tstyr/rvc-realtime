@@ -82,7 +82,7 @@ Selain itu, kedua-dua versi memuat turun model kongsi yang diperlukan untuk penu
 
 ### 1. Muat turun dan mulakan
 
-> **Fork ini (tstyr/rvc-realtime) belum menerbitkan sebarang keluaran.** Pautan di bawah ialah versi asal (upstream). Untuk mendapatkan fork ini, lihat [README_en.md](README_en.md).
+> **Keluaran fork ini (tstyr/rvc-realtime, Windows sahaja): [Releases](https://github.com/tstyr/rvc-realtime/releases/latest).** Pautan di bawah ialah versi asal (upstream). Butiran lanjut di [README_en.md](README_en.md).
 
 Dapatkan muat turun untuk OS anda daripada [Releases](https://github.com/w-okada/voice-changer/releases) dan ekstrak fail itu.
 

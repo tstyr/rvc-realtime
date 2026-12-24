@@ -57,7 +57,7 @@ export const fr: Dict = {
   pitchShift: "Décalage de hauteur (demi-tons)",
   qualityPreset: "Préréglage de qualité",
   qualityPresetHelp:
-    "Règle la durée de bloc, la durée de contexte et le traitement de voix naturelle de ce modèle. La hauteur, l’index, le locuteur et les réglages communs ne changent pas. Ces valeurs sont provisoires : elles viennent de mesures, pas de tests d’écoute.",
+    "Règle la durée de bloc, la durée de contexte et le traitement de voix naturelle de ce modèle. La hauteur, l’index, le locuteur et les réglages communs ne changent pas. Ces valeurs sont provisoires : elles viennent de mesures et d’un petit test d’écoute.",
   presetOriginal: "Original (aucun traitement ajouté)",
   presetNatural: "Natural",
   presetHigh: "Natural High Quality (plus de retard)",
@@ -65,18 +65,18 @@ export const fr: Dict = {
   presetSinging: "Singing (chant)",
   presetCustom: "Personnalisé",
   naturalVoice: "Traitement de voix naturelle",
-  coherentChunks: "Continuité du bruit et de la phase",
+  coherentChunks: "Continuité du bruit et de la phase (expérimental)",
   coherentChunksHelp:
-    "Transmet le bruit et la phase de la source vocale d’un bloc au suivant, pour que les parties qui se recouvrent concordent. Fonctionne avec le CPU et DirectML.",
-  steadySola: "Raccords stables",
+    "Transmet le bruit et la phase de la source vocale d’un bloc au suivant, pour que les parties qui se recouvrent concordent. Fonctionne avec le CPU et DirectML. L’écoute n’a pas confirmé de gain ; comparez à l’oreille.",
+  steadySola: "Raccords stables (expérimental)",
   steadySolaHelp:
-    "Ne déplace le raccord entre blocs que si une autre position est nettement meilleure, et évite que le niveau des souffles et des consonnes baisse aux raccords.",
-  unvoicedF0: "F0 = 0 hors voisement (expérimental)",
+    "Ne déplace le raccord entre blocs que si une autre position est nettement meilleure, et évite que le niveau des souffles et des consonnes baisse aux raccords. L’écoute n’a pas confirmé de gain ; comparez à l’oreille.",
+  unvoicedF0: "F0 = 0 hors voisement",
   unvoicedF0Help:
-    "Donne 0 Hz au modèle au lieu d’une hauteur interpolée dans les consonnes et les souffles, comme le RVC officiel. Aucun gain net n’a été mesuré ; comparez à l’oreille. Fonctionne avec le CPU et DirectML.",
-  adaptiveIndex: "Index adaptatif (expérimental)",
+    "Donne 0 Hz au modèle au lieu d’une hauteur interpolée dans les consonnes et les souffles, comme le RVC officiel. Fonctionne avec le CPU et DirectML.",
+  adaptiveIndex: "Index adaptatif",
   adaptiveIndexHelp:
-    "Réduit le taux d’index dans les trames éloignées de tout le contenu de l’index. N’agit que si le modèle a un index et que le taux d’index est supérieur à 0. Aucun gain net n’a été mesuré ; comparez à l’oreille.",
+    "Réduit le taux d’index dans les trames éloignées de tout le contenu de l’index. N’agit que si le modèle a un index et que le taux d’index est supérieur à 0.",
   qualityBackendNote: "Avec le moteur choisi, seul « Raccords stables » agit.",
   indexRatio: "Taux d'index",
   indexMissing: "Ce modèle n'a pas d'index.",

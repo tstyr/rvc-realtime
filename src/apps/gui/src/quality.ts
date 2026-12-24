@@ -12,8 +12,8 @@ export const QUALITY_OFF: QualityOptions = {
   adaptive_index: 0,
 };
 
-/** つなぎ目の計測で効果を確認できた処理だけ (試聴は未実施)。残りの 2 つは実験機能なので、プリセットでは有効にしない。 */
-const NATURAL: QualityOptions = { ...QUALITY_OFF, coherent_chunks: true, steady_sola: true };
+/** 試聴で選ばれた処理だけ (1 人、1 録音)。つなぎ目の 2 つは試聴で選ばれなかった実験機能なので、プリセットでは有効にしない。 */
+const NATURAL: QualityOptions = { ...QUALITY_OFF, unvoiced_f0: true, adaptive_index: 1 };
 
 export type PresetId = "original" | "natural" | "high" | "low" | "singing";
 export type PresetSettings = QualityOptions & Pick<ModelSettings, "chunk_sec" | "context_sec">;

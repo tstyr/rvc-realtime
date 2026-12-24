@@ -28,11 +28,19 @@ test("Original keeps the existing conversion path and matches settings from an o
 
 test("experimental options are not part of any preset and make the setting a custom one", () => {
   for (const preset of Object.values(PRESETS)) {
-    assert.equal(preset.unvoiced_f0, false);
-    assert.equal(preset.adaptive_index, 0);
+    assert.equal(preset.coherent_chunks, false);
+    assert.equal(preset.steady_sola, false);
   }
-  assert.equal(currentPreset({ ...model, ...PRESETS.natural, unvoiced_f0: true }), null);
-  assert.equal(currentPreset({ ...model, ...PRESETS.natural, adaptive_index: 0.05 }), null);
+  assert.equal(currentPreset({ ...model, ...PRESETS.natural, coherent_chunks: true }), null);
+  assert.equal(currentPreset({ ...model, ...PRESETS.natural, steady_sola: true }), null);
+  assert.equal(currentPreset({ ...model, ...PRESETS.natural, adaptive_index: 0.95 }), null);
+});
+
+test("the presets other than Original use the options that were preferred by ear", () => {
+  for (const id of PRESET_IDS.filter((id) => id !== "original")) {
+    assert.equal(PRESETS[id].unvoiced_f0, true);
+    assert.equal(PRESETS[id].adaptive_index, 1);
+  }
 });
 
 const chunk = (sample, sola_score, sola_offset_ms, total_ms) => ({

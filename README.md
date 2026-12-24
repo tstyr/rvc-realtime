@@ -92,19 +92,19 @@ v3 は作り直した版です。v2 までの設定、データ、API との互�
 
 ### 1. 入手して起動する
 
-このフォーク (tstyr/rvc-realtime) の Windows 版の入手方法です。**公開しているリリースはまだありません。** いまは GitHub Actions が作る ZIP を使います。
+このフォーク (tstyr/rvc-realtime) の Windows 版の入手方法です。[最新のリリース](https://github.com/tstyr/rvc-realtime/releases/latest) から ZIP を取得します。
 
 必要なもの: 64 ビット版の Windows 10 / 11、AVX2・FMA・F16C に対応した CPU、WebView2 ランタイム (Windows 11 には付属)。管理者権限は要りません。
 
 #### ZIP を取得する
 
-1. GitHub にサインインして、[Windows build の実行一覧](https://github.com/tstyr/rvc-realtime/actions/workflows/build.yml) を開きます。
-2. `main` ブランチの成功した実行を開き、**Artifacts** の `vcclient-windows-x86_64` を取得します。保存期間は 7 日です。
-   期限が切れて取得できないときは、[ソースからビルド](docs/development.md) してください。
+[最新のリリース](https://github.com/tstyr/rvc-realtime/releases/latest) の **Assets** から `vcclient-<版>-windows-x86_64.zip` を取得します。サインインは要りません。
+
+リリース前の変更を試すときは、GitHub にサインインして [Windows build の実行一覧](https://github.com/tstyr/rvc-realtime/actions/workflows/build.yml) を開き、`main` ブランチの成功した実行の **Artifacts** から `vcclient-windows-x86_64` を取得します。保存期間は 7 日です。
 
 #### 方法 A: 展開して起動する
 
-1. 取得した ZIP を「すべて展開」します。中に `vcclient-<版>-windows-x86_64.zip` があるので、それも展開します。
+1. 取得した ZIP を「すべて展開」します。Artifacts から取得した場合は、中にある `vcclient-<版>-windows-x86_64.zip` も展開します。
 2. 展開したフォルダの `vcclient-app.exe` をダブルクリックします。
 
 #### 方法 B: インストーラーを使う
@@ -113,12 +113,12 @@ v3 は作り直した版です。v2 までの設定、データ、API との互�
 このリポジトリを取得し (`git clone`、または「Code」→「Download ZIP」)、そのフォルダを開いた PowerShell で実行します。
 
 ```powershell
-.\tools\setup\install.ps1 -ZipPath "$env:USERPROFILE\Downloads\vcclient-windows-x86_64.zip"
+.\tools\setup\install.ps1
 ```
 
-- 取得した ZIP をそのまま指定できます。`-ZipPath` の場合は SHA-256 を表示するだけで、照合はしません。
-- リリースを公開した後は、引数なしで実行すると最新版を取得し、SHA-256 を照合して入れます。
+- 引数なしで実行すると、最新のリリースを取得し、SHA-256 を照合して入れます。
   SHA-256 は同じリリースにある値なので、ダウンロードの破損は分かりますが、リリース自体の改ざんは分かりません。
+- 取得済みの ZIP を使うときは `-ZipPath <ZIP のパス>` を付けます。この場合は SHA-256 を表示するだけで、照合はしません。
 - 更新は同じ手順です。失敗した場合は前の版が残ります。実行中の VCClient は先に終了してください。
 - `-InstallDir <フォルダ>` で場所を変え、`-NoShortcut` でショートカットを省けます。
 - `-Uninstall` はプログラムとショートカットを削除します。モデルと設定 (`%APPDATA%\vcclient`) は残ります。
@@ -182,8 +182,8 @@ Linux では `./vcclient-app` (サーバだけなら `./vcclient-server`) です
 | チャンク長 | 1 回に変換する長さ。短いほど遅延が減り、負荷が上がります |
 | コンテキスト長 | 変換のときに参照する、手前の音声の長さ。長いほど安定し、負荷が上がります |
 | 声の強弱を入力に合わせる | 変換後の音量を、入力の音量の変化に合わせる強さ (0〜1)。0 (初期値) は合わせません。小声や語尾が平らに聞こえるときに上げます。上げるほど、息や部屋の音の大小も出力に出ます |
-| 音質プリセット | チャンク長、コンテキスト長、自然さの処理をまとめて設定します。Original は処理を加えません。Natural はチャンクのつなぎ目を滑らかにします。Natural High Quality は遅延が増え、Low Latency は減ります。値は計測で選んだ暫定値で、試聴はしていません。低い声では聞き取りにくくなる疑いがあるので、Original と聴き比べてください |
-| 自然さの処理 | プリセットの中の処理を 1 つずつ切り替えます。「実験機能」の 2 つは、計測で明確な改善を確認できていません |
+| 音質プリセット | チャンク長、コンテキスト長、自然さの処理をまとめて設定します。Original は処理を加えません。Natural は、子音や息に音程を付けず、インデックスから遠い音ほど混合率を下げます。Natural High Quality は遅延が増え、Low Latency は減ります。値は計測と、1 人が 1 つの録音で行った試聴で選んだ暫定値です。使う声で Original と聴き比べてください |
+| 自然さの処理 | プリセットの中の処理を 1 つずつ切り替えます。「実験機能」の 2 つ (チャンクのつなぎ目の処理) は、計測では音量の揺れが減りましたが、試聴では選ばれませんでした |
 
 モデルごとの設定は、変更すると選択中のモデルに保存されます。「パフォーマンス」の処理時間がチャンク長より短く収まっていれば、
 途切れずに変換できています。

@@ -82,7 +82,7 @@
 
 ### 1. التنزيل والتشغيل
 
-> **هذا المستودع (tstyr/rvc-realtime) لم ينشر أي إصدار بعد.** الرابط أدناه للنسخة الأصلية. لمعرفة كيفية الحصول على هذه النسخة، راجع [README_en.md](README_en.md).
+> **إصدارات هذا المستودع (tstyr/rvc-realtime، نظام Windows فقط): [Releases](https://github.com/tstyr/rvc-realtime/releases/latest).** الرابط أدناه للنسخة الأصلية. للتفاصيل راجع [README_en.md](README_en.md).
 
 نزّل الحزمة المناسبة لنظام تشغيلك من [Releases](https://github.com/w-okada/voice-changer/releases) واستخرجها.
 

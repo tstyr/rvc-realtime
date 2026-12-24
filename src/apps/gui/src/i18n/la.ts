@@ -57,7 +57,7 @@ export const la: Dict = {
   pitchShift: "Mutatio toni (semitonia)",
   qualityPreset: "Praefinitio qualitatis vocis",
   qualityPresetHelp:
-    "Longitudinem segmenti, longitudinem contextus et curam vocis naturalis huius exemplaris constituit. Altitudo, index, locutor et optiones communes non mutantur. Numeri temporarii sunt: e mensuris, non ex auditione electi.",
+    "Longitudinem segmenti, longitudinem contextus et curam vocis naturalis huius exemplaris constituit. Altitudo, index, locutor et optiones communes non mutantur. Numeri temporarii sunt: e mensuris et brevi auditione electi.",
   presetOriginal: "Original (sine cura addita)",
   presetNatural: "Natural",
   presetHigh: "Natural High Quality (mora maior)",
@@ -65,18 +65,18 @@ export const la: Dict = {
   presetSinging: "Singing (cantus)",
   presetCustom: "Propria",
   naturalVoice: "Cura vocis naturalis",
-  coherentChunks: "Strepitus et phasis continuata",
+  coherentChunks: "Strepitus et phasis continuata (experimentum)",
   coherentChunksHelp:
-    "Strepitum et phasin fontis vocis ex uno segmento in proximum transfert, ut partes superpositae congruant. In CPU et DirectML valet.",
-  steadySola: "Iuncturae stabiles",
+    "Strepitum et phasin fontis vocis ex uno segmento in proximum transfert, ut partes superpositae congruant. In CPU et DirectML valet. Auditio emendationem non confirmavit; aure compara.",
+  steadySola: "Iuncturae stabiles (experimentum)",
   steadySolaHelp:
-    "Iuncturam segmentorum movet tantum si alius locus plane melior est, et cavet ne spiritus et consonantes in iuncturis debilitentur.",
-  unvoicedF0: "F0 = 0 sine voce (experimentum)",
+    "Iuncturam segmentorum movet tantum si alius locus plane melior est, et cavet ne spiritus et consonantes in iuncturis debilitentur. Auditio emendationem non confirmavit; aure compara.",
+  unvoicedF0: "F0 = 0 sine voce",
   unvoicedF0Help:
-    "In consonantibus et spiritu exemplari 0 Hz pro altitudine interpolata dat, sicut RVC publicum. Mensurae emendationem claram non ostenderunt; aure compara. In CPU et DirectML valet.",
-  adaptiveIndex: "Index accommodans (experimentum)",
+    "In consonantibus et spiritu exemplari 0 Hz pro altitudine interpolata dat, sicut RVC publicum. In CPU et DirectML valet.",
+  adaptiveIndex: "Index accommodans",
   adaptiveIndexHelp:
-    "Rationem indicis minuit ubi quadrum ab omnibus in indice longe distat. Valet tantum si exemplar indicem habet et ratio maior quam 0 est. Mensurae emendationem claram non ostenderunt; aure compara.",
+    "Rationem indicis minuit ubi quadrum ab omnibus in indice longe distat. Valet tantum si exemplar indicem habet et ratio maior quam 0 est.",
   qualityBackendNote: "Cum machina electa sola optio “Iuncturae stabiles” valet.",
   indexRatio: "Ratio indicis",
   indexMissing: "Hoc exemplar indicem non habet.",

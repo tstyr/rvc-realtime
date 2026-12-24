@@ -57,13 +57,13 @@ pub struct ModelSettings {
     pub live_formant_shift: f64,
     /// Slowly adapt around the selected shift on voiced audio when the worker has spare capacity.
     pub live_formant_adaptive: bool,
-    /// 乱数とサイン音源の位相を、推論の窓をまたいで続ける (CPU と DirectML)。 [即時]
+    /// 実験機能。乱数とサイン音源の位相を、推論の窓をまたいで続ける (CPU と DirectML)。 [即時]
     pub coherent_chunks: bool,
-    /// チャンクの接続位置を、明らかに良い位置があるときだけ動かす。 [即時]
+    /// 実験機能。チャンクの接続位置を、明らかに良い位置があるときだけ動かす。 [即時]
     pub steady_sola: bool,
-    /// 実験機能。無声フレームの F0 を 0 Hz で渡す (CPU と DirectML)。 [即時]
+    /// 無声フレームの F0 を 0 Hz で渡す (CPU と DirectML)。 [即時]
     pub unvoiced_f0: bool,
-    /// 実験機能。index の混合率を、近傍までの距離に応じて下げる強さ (0〜1。CPU と DirectML)。 [即時]
+    /// index の混合率を、近傍までの距離に応じて下げる強さ (0〜1。CPU と DirectML)。 [即時]
     pub adaptive_index: f64,
 }
 

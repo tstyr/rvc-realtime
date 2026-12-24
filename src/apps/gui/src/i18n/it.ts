@@ -57,7 +57,7 @@ export const it: Dict = {
   pitchShift: "Trasposizione (semitoni)",
   qualityPreset: "Preset di qualità",
   qualityPresetHelp:
-    "Imposta la lunghezza del blocco, la lunghezza del contesto e l’elaborazione della voce naturale di questo modello. Intonazione, indice, parlante e impostazioni comuni non cambiano. I valori sono provvisori: derivano da misure, non da prove d’ascolto.",
+    "Imposta la lunghezza del blocco, la lunghezza del contesto e l’elaborazione della voce naturale di questo modello. Intonazione, indice, parlante e impostazioni comuni non cambiano. I valori sono provvisori: derivano da misure e da una piccola prova d’ascolto.",
   presetOriginal: "Original (nessuna elaborazione aggiunta)",
   presetNatural: "Natural",
   presetHigh: "Natural High Quality (più ritardo)",
@@ -65,18 +65,18 @@ export const it: Dict = {
   presetSinging: "Singing (canto)",
   presetCustom: "Personalizzato",
   naturalVoice: "Elaborazione della voce naturale",
-  coherentChunks: "Continuità di rumore e fase",
+  coherentChunks: "Continuità di rumore e fase (sperimentale)",
   coherentChunksHelp:
-    "Trasmette il rumore e la fase della sorgente vocale da un blocco al successivo, così le parti sovrapposte coincidono. Funziona con CPU e DirectML.",
-  steadySola: "Giunzioni stabili",
+    "Trasmette il rumore e la fase della sorgente vocale da un blocco al successivo, così le parti sovrapposte coincidono. Funziona con CPU e DirectML. L’ascolto non ha confermato un miglioramento; confrontare all’ascolto.",
+  steadySola: "Giunzioni stabili (sperimentale)",
   steadySolaHelp:
-    "Sposta la giunzione tra i blocchi solo se un’altra posizione è chiaramente migliore ed evita che respiri e consonanti calino di livello nelle giunzioni.",
-  unvoicedF0: "F0 = 0 senza voce (sperimentale)",
+    "Sposta la giunzione tra i blocchi solo se un’altra posizione è chiaramente migliore ed evita che respiri e consonanti calino di livello nelle giunzioni. L’ascolto non ha confermato un miglioramento; confrontare all’ascolto.",
+  unvoicedF0: "F0 = 0 senza voce",
   unvoicedF0Help:
-    "Dà al modello 0 Hz invece di un’intonazione interpolata in consonanti e respiri, come l’RVC ufficiale. Le misure non mostrano un miglioramento netto; confrontare all’ascolto. Funziona con CPU e DirectML.",
-  adaptiveIndex: "Indice adattivo (sperimentale)",
+    "Dà al modello 0 Hz invece di un’intonazione interpolata in consonanti e respiri, come l’RVC ufficiale. Funziona con CPU e DirectML.",
+  adaptiveIndex: "Indice adattivo",
   adaptiveIndexHelp:
-    "Riduce il rapporto dell’indice nei fotogrammi lontani da tutto ciò che è nell’indice. Agisce solo se il modello ha un indice e il rapporto è maggiore di 0. Le misure non mostrano un miglioramento netto; confrontare all’ascolto.",
+    "Riduce il rapporto dell’indice nei fotogrammi lontani da tutto ciò che è nell’indice. Agisce solo se il modello ha un indice e il rapporto è maggiore di 0.",
   qualityBackendNote: "Con il motore selezionato agisce solo «Giunzioni stabili».",
   indexRatio: "Rapporto dell'indice",
   indexMissing: "Questo modello non ha un indice.",

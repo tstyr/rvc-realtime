@@ -82,7 +82,7 @@ Utraque editio praeterea exemplaria communia ad conversionem necessaria primo in
 
 ### 1. Deprome et incipe
 
-> **Hic furcatus (tstyr/rvc-realtime) nullam editionem adhuc evulgavit.** Nexus infra ad versionem originalem (upstream) ducit. De hoc furcato vide [README_en.md](README_en.md).
+> **Editiones huius furcati (tstyr/rvc-realtime, tantum Windows): [Releases](https://github.com/tstyr/rvc-realtime/releases/latest).** Nexus infra ad versionem originalem (upstream) ducit. Plura vide in [README_en.md](README_en.md).
 
 Sarcinam systemati tuo aptam ex [Releases](https://github.com/w-okada/voice-changer/releases) deprome et explica.
 

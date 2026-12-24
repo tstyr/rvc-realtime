@@ -150,10 +150,10 @@ SOLA、index 検索) はコア API の中で行われ、設定項目の名前と
 | `context_sec` | 0.40 | 0〜10.00 | rebuild |
 | `speaker_id` | 0 | 0〜話者数−1 | CPU: immediate / GPU: rebuild |
 | `protect` | 0.5 | 0〜0.5 (0.5 = 無効)。無声部の保護。index 検索が効いていて F0 ありのモデルのときだけ効く | immediate |
-| `coherent_chunks` | false | 乱数とサイン音源の位相を、推論の窓をまたいで続ける。CPU と DirectML | immediate |
-| `steady_sola` | false | チャンクの接続位置を、明らかに良い位置があるときだけ動かし、相関の低いつなぎ目でも音量を保つ。全バックエンド | immediate |
-| `unvoiced_f0` | false | 実験機能。無声フレームの F0 を補間せず 0 Hz で渡す。CPU と DirectML の F0 ありのモデル | immediate |
-| `adaptive_index` | 0 | 実験機能。0〜1。近傍までの距離が遠いフレームほど index の混合率を下げる強さ。CPU と DirectML で、`index_ratio` が 0 より大きいときだけ効く | immediate |
+| `coherent_chunks` | false | 実験機能。乱数とサイン音源の位相を、推論の窓をまたいで続ける。CPU と DirectML | immediate |
+| `steady_sola` | false | 実験機能。チャンクの接続位置を、明らかに良い位置があるときだけ動かし、相関の低いつなぎ目でも音量を保つ。全バックエンド | immediate |
+| `unvoiced_f0` | false | 無声フレームの F0 を補間せず 0 Hz で渡す。CPU と DirectML の F0 ありのモデル | immediate |
+| `adaptive_index` | 0 | 0〜1。近傍までの距離が遠いフレームほど index の混合率を下げる強さ。CPU と DirectML で、`index_ratio` が 0 より大きいときだけ効く | immediate |
 
 最後の 4 項目がすべて既定値なら、変換は従来と同じ計算をします。対応しないバックエンドでは `steady_sola` だけを使い、ログに警告を残します。
 設計と計測は [ADR](../../../../docs/adr/natural-voice-options.md) にあります。

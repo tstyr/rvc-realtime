@@ -82,7 +82,7 @@ Les deux versions téléchargent en outre, au premier démarrage, les modèles p
 
 ### 1. Télécharger et démarrer
 
-> **Ce fork (tstyr/rvc-realtime) n'a pas encore publié de release.** Le lien ci-dessous mène à la version d'origine (upstream). Pour obtenir ce fork, voir [README_en.md](README_en.md).
+> **Versions de ce fork (tstyr/rvc-realtime, Windows uniquement) : [Releases](https://github.com/tstyr/rvc-realtime/releases/latest).** Le lien ci-dessous mène à la version d'origine (upstream). Détails : [README_en.md](README_en.md).
 
 Récupérez le téléchargement correspondant à votre OS depuis [Releases](https://github.com/w-okada/voice-changer/releases) et extrayez-le.
 
