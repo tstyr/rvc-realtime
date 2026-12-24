@@ -29,6 +29,9 @@
 //   lists: "ilar" | nlist:u64 | code_size:u64 | "full" + u64 n + sizes[n]  or  "sprs" + u64 n + (list, size) pairs
 //          then for every non-empty list: codes[size * code_size] | ids:i64[size]
 // Everything read from the file is bounds-checked against the file size before any allocation.
+//
+// IndexMixer::adaptive (off by default, not part of RVC): the share of the index follows, frame by frame, how close the
+// hits are, measured against the distances inside the same index (FeatureIndex::spacing).
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -169,6 +172,36 @@ class FeatureIndex {
   size_t row_of(const float* vector) const { return size_t(vector - vec_.p) / D; }  // a hit from this index
   size_t list_at(size_t row) const { return size_t(std::upper_bound(off_.begin(), off_.end(), row) - off_.begin() - 1); }
   size_t list_size(size_t list) const { return off_[list + 1] - off_[list]; }
+
+  // Mean distance (not squared) of a query to its hits; 0 without a hit.
+  static float mean_distance(const Hit& h) {
+    float s = 0.f;
+    for (int k = 0; k < h.n; ++k) s += std::sqrt(h.dist[k]);
+    return h.n ? s / float(h.n) : 0.f;
+  }
+
+  // The median of mean_distance over vectors of the index itself (each one without its own entry): the unit in which the
+  // distance of a query can be compared between models.  Up to 256 vectors, searched in their own list only.
+  float spacing() const {
+    const size_t samples = std::min<size_t>(256, ntotal);
+    std::vector<float> d;
+    std::vector<float> best;
+    for (size_t i = 0; i < samples; ++i) {
+      const size_t row = ntotal * i / samples, l = list_at(row);
+      best.clear();
+      for (size_t j = off_[l]; j < off_[l + 1]; ++j)
+        if (j != row) best.push_back(l2sqr(vector_at(row), vector_at(j)));
+      const size_t n = std::min<size_t>(best.size(), size_t(K));
+      if (!n) continue;
+      std::partial_sort(best.begin(), best.begin() + std::ptrdiff_t(n), best.end());
+      float s = 0.f;
+      for (size_t k = 0; k < n; ++k) s += std::sqrt(best[k]);
+      d.push_back(s / float(n));
+    }
+    if (d.empty()) return 0.f;
+    std::nth_element(d.begin(), d.begin() + std::ptrdiff_t(d.size() / 2), d.end());
+    return d[d.size() / 2];
+  }
 
   // Scratch for up to `max_queries` queries per call (no allocation in search()).
   void prepare(int max_queries) {
@@ -451,6 +484,7 @@ class IndexMixer {
   std::shared_ptr<FeatureIndex> index;
   float ratio = 0.f;     // 0: off (apply() does nothing)
   float protect = 0.5f;  // >= 0.5: off
+  float adaptive = 0.f;  // 0..1: how much the share of the index follows the confidence of the hits
   double ms_last = 0;    // time of the last apply()
   int queries_last = 0;
 
@@ -467,7 +501,24 @@ class IndexMixer {
     q_.assign(size_t(std::max(nq_, 1)) * FeatureIndex::D, 0.f);
     mix_.assign(q_.size(), 0.f);
     hits_.resize(size_t(std::max(nq_, 1)));
-    if (index) index->prepare(nq_);
+    share_.assign(size_t(std::max(T_, 1)), 1.f);
+    protect_.assign(share_.size(), 1.f);
+    if (index) {
+      index->prepare(nq_);
+      spacing_ = index->spacing();
+    }
+  }
+
+  // Distance of the hits of query i in units of FeatureIndex::spacing (0: no hit).
+  float distance(int i) const {
+    return spacing_ > 0.f ? FeatureIndex::mean_distance(hits_[size_t(i)]) / spacing_ : 0.f;
+  }
+  // 1: about as close as the vectors of the index are to each other (kNear), 0: unlike anything in it (kFar).  Speech that
+  // is not in the index was measured at 0.95 .. 1.41 (5 % .. 95 %, median 1.2), for its own speaker and for others alike.
+  static constexpr float kNear = 1.1f, kFar = 1.6f;
+  float confidence(int i) const {
+    if (hits_[size_t(i)].n == 0) return 0.f;
+    return std::min(1.f, std::max(0.f, (kFar - distance(i)) / (kFar - kNear)));
   }
 
   // phone: [T][768] (channel_major = false) or [768][T] (true), modified in place.
@@ -501,12 +552,27 @@ class IndexMixer {
         _mm256_storeu_ps(m + c, _mm256_add_ps(_mm256_mul_ps(_mm256_loadu_ps(m + c), vr), _mm256_mul_ps(vr1, _mm256_loadu_ps(q + c))));
     }
     const bool prot = pitchf && protect < 0.5f;
-    for (int t = 2 * s0_; t < T_; ++t) {
-      const int i = std::min(t / 2, Th_ - 1) - s0_;
+    const int t0f = 2 * s0_;
+    const auto query_of = [&](int t) { return std::min(t / 2, Th_ - 1) - s0_; };
+    for (int t = t0f; t < T_; ++t) protect_[size_t(t)] = share_[size_t(t)] = prot && pitchf[t] < 1.f ? protect : 1.f;
+    if (adaptive > 0.f) {
+      // The stronger of the two reductions counts, not their product; then [1 2 1] / 4 along the time.
+      for (int t = t0f; t < T_; ++t)
+        if (const int i = query_of(t); i >= 0 && i < nq_)
+          share_[size_t(t)] = std::min(share_[size_t(t)], 1.f - adaptive * (1.f - confidence(i)));
+      float before = share_[size_t(t0f)];
+      for (int t = t0f; t < T_; ++t) {
+        const float here = share_[size_t(t)], after = share_[size_t(std::min(t + 1, T_ - 1))];
+        share_[size_t(t)] = 0.25f * (before + after) + 0.5f * here;
+        before = here;
+      }
+    }
+    for (int t = t0f; t < T_; ++t) {
+      const int i = query_of(t);
       if (i < 0 || i >= nq_) continue;
       const float* m = mix_.data() + size_t(i) * D;
       const float* q = q_.data() + size_t(i) * D;
-      const float p = prot && pitchf[t] < 1.f ? protect : 1.f;
+      const float p = share_[size_t(t)];
       const float p1 = 1.f - p;
       if (channel_major) {
         if (p == 1.f)
@@ -530,10 +596,14 @@ class IndexMixer {
   const float* last_mix() const { return mix_.data(); }
   int queries() const { return nq_; }
   int first_frame() const { return s0_; }
+  // For a searched synthesizer frame t of the last call: the part of `ratio` that was used, and the part protect alone allows.
+  float share(int t) const { return share_[size_t(t)]; }
+  float protected_share(int t) const { return protect_[size_t(t)]; }
 
  private:
   int T_ = 0, Th_ = 0, s0_ = 0, nq_ = 0;
-  std::vector<float> q_, mix_;
+  std::vector<float> q_, mix_, share_, protect_;
+  float spacing_ = 0.f;
   std::vector<FeatureIndex::Hit> hits_;
 };
 
