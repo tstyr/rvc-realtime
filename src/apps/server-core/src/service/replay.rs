@@ -15,6 +15,9 @@ use std::{
 mod trace;
 pub use trace::ReplayF0Trace;
 use trace::TraceBuilder;
+mod quality;
+use quality::QualityTrace;
+pub use quality::ReplayQualityTrace;
 mod features;
 use super::formant;
 use features::{FeatureTrace, ReplayFeatureFrame};
@@ -35,7 +38,12 @@ pub struct ReplayOptions {
     pub chunk_sec: Option<f64>,
     pub context_sec: Option<f64>,
     pub formant_shift: Option<f64>,
+    pub coherent_chunks: Option<bool>,
+    pub steady_sola: Option<bool>,
+    pub unvoiced_f0: Option<bool>,
+    pub adaptive_index: Option<f64>,
     pub capture_f0: bool,
+    pub capture_quality: bool,
     pub capture_features: bool,
     pub capture_layer: Option<LayerRequest>,
     pub capture_processed: bool,
@@ -81,6 +89,7 @@ pub struct ReplayResult {
     pub manifest: ReplayManifest,
     pub output: Vec<f32>,
     pub f0_trace: Option<ReplayF0Trace>,
+    pub quality: Option<ReplayQualityTrace>,
     pub features: Vec<ReplayFeatureFrame>,
     pub layer: Option<ReplayLayer>,
     pub processed_input: Option<Vec<f32>>,
@@ -129,6 +138,10 @@ fn apply_overrides(d: &mut Desired, options: ReplayOptions) -> ServerCoreResult<
         protect: options.protect.unwrap_or(base.protect),
         chunk_cs: duration(options.chunk_sec, base.chunk_cs)?,
         context_cs: duration(options.context_sec, base.context_cs)?,
+        coherent_chunks: options.coherent_chunks.unwrap_or(base.coherent_chunks),
+        steady_sola: options.steady_sola.unwrap_or(base.steady_sola),
+        unvoiced_f0: options.unvoiced_f0.unwrap_or(base.unvoiced_f0),
+        adaptive_index: options.adaptive_index.unwrap_or(base.adaptive_index),
         ..base.clone()
     };
     d.global.passthrough = false;
@@ -211,6 +224,7 @@ impl ServerCore {
         let started_unix_ms = unix_ms();
         let capture_f0 = options.capture_f0;
         let capture_features = options.capture_features;
+        let capture_quality = options.capture_quality;
         let capture_processed = options.capture_processed;
         let shared_models = self.shared_models.status();
 
@@ -306,6 +320,7 @@ impl ServerCore {
         ensure_current()?;
         let mut engine = rvcn::Engine::new(&config)?;
         engine.set_loudness_follow(snapshot.global.loudness_follow as f32)?;
+        engine.set_quality(snapshot.model_settings.quality())?;
         ensure_current()?;
         if let Some(request) = layer {
             engine.arm_layer(request.layer, i64::from(request.at_ms) * 16)?;
@@ -350,6 +365,7 @@ impl ServerCore {
         let input_frames = input.len();
         let mut trace =
             (capture_f0 && info.has_f0).then(|| TraceBuilder::new(input_frames, sample_rate));
+        let mut quality = capture_quality.then(|| QualityTrace::new(input_frames, sample_rate));
         let mut features = capture_features.then(|| FeatureTrace::new(input_frames, sample_rate));
         let mut current = ReplayProgress {
             input_frames,
@@ -381,11 +397,14 @@ impl ServerCore {
             if let Some(features) = &mut features {
                 features.collect(&engine);
             }
+            if let Some(quality) = &mut quality {
+                quality.collect(&engine);
+            }
             current.processed_frames += block.len();
             progress(current);
         }
         ensure_current()?;
-        if trace.is_some() || features.is_some() {
+        if trace.is_some() || features.is_some() || quality.is_some() {
             loop {
                 ensure_current()?;
                 let (tail, done) = engine.flush_step()?;
@@ -395,6 +414,9 @@ impl ServerCore {
                 }
                 if let Some(features) = &mut features {
                     features.collect(&engine);
+                }
+                if let Some(quality) = &mut quality {
+                    quality.collect(&engine);
                 }
                 if done {
                     break;
@@ -465,6 +487,7 @@ impl ServerCore {
             },
             output,
             f0_trace,
+            quality: quality.map(QualityTrace::finish),
             features: features.map_or_else(Vec::new, |trace| trace.frames),
             layer,
             processed_input: capture_processed.then(|| warped.unwrap_or(input)),

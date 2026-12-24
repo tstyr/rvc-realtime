@@ -164,6 +164,7 @@ async fn run(mut socket: WebSocket, app: App, permit: OwnedSemaphorePermit) {
                         result.manifest,
                         wav,
                         result.f0_trace,
+                        result.quality,
                         result.features,
                         result.layer,
                         processed,
@@ -200,10 +201,10 @@ async fn run(mut socket: WebSocket, app: App, permit: OwnedSemaphorePermit) {
         }
     };
     match outcome {
-        Ok(Ok((manifest, wav, trace, features, layer, processed))) => {
+        Ok(Ok((manifest, wav, trace, quality, features, layer, processed))) => {
             if json_message(
                 &mut socket,
-                json!({ "type": "result", "manifest": manifest, "f0_trace": trace, "features": features, "layer": layer, "processed_wave": processed.is_some() }),
+                json!({ "type": "result", "manifest": manifest, "f0_trace": trace, "quality": quality, "features": features, "layer": layer, "processed_wave": processed.is_some() }),
             )
             .await
                 && send(&mut socket, Message::Binary(wav)).await
