@@ -10,7 +10,7 @@ export interface QualityLine {
   points: Series;
 }
 
-const left = 48;
+const left = 60;
 const right = 10;
 const top = 12;
 const bottom = 24;

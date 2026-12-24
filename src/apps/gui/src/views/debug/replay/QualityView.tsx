@@ -53,15 +53,16 @@ export default function QualityView({
       return lines;
     };
     const f0 = pair(({ trace }) => trace && f0Series(trace, "conditioning"));
+    // 補正の無い所では重なるので、破線の推定値を最後に描く
     if (take.trace)
-      f0.unshift({
+      f0.push({
         label: t.qualityF0Raw,
         color: "--app-foreground",
         dash: [3, 4],
         points: f0Series(take.trace, "raw"),
       });
     return [
-      { title: t.qualityF0, lines: f0, format: hz },
+      { title: t.qualityF0, lines: f0, format: hz, none: t.unvoiced },
       {
         title: t.qualityShare,
         lines: pair(({ quality }) => indexSeries(quality, "share")),
@@ -161,7 +162,7 @@ export default function QualityView({
           onChange={(event) => setTime(Number(event.target.value))}
         />
       </label>
-      {plots.map(({ title, lines, format, range }) =>
+      {plots.map(({ title, lines, format, range, none = t.none }) =>
         lines.length ? (
           <QualityPlot
             key={title}
@@ -172,7 +173,7 @@ export default function QualityView({
             duration={duration}
             time={time}
             onTime={setTime}
-            none={t.none}
+            none={none}
           />
         ) : (
           <p key={title} className="muted">

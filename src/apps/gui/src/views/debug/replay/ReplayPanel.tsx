@@ -283,7 +283,10 @@ export default function ReplayPanel({
       setAdaptive(options);
       return;
     }
-    if (allowQuality && captureQuality) options.capture_quality = true;
+    if (allowQuality && captureQuality) {
+      options.capture_quality = true;
+      if (allowF0) options.capture_f0 = true;
+    }
     if (layerId !== "" && supportedLayers.includes(Number(layerId))) {
       const time = Number(layerAt);
       if (!Number.isFinite(time) || time < 0 || time >= 30) {
