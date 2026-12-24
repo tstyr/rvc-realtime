@@ -12,7 +12,7 @@ export const QUALITY_OFF: QualityOptions = {
   adaptive_index: 0,
 };
 
-/** 比較で効果を確認できた処理だけ。残りの 2 つは実験機能なので、プリセットでは有効にしない。 */
+/** つなぎ目の計測で効果を確認できた処理だけ (試聴は未実施)。残りの 2 つは実験機能なので、プリセットでは有効にしない。 */
 const NATURAL: QualityOptions = { ...QUALITY_OFF, coherent_chunks: true, steady_sola: true };
 
 export type PresetId = "original" | "natural" | "high" | "low" | "singing";
