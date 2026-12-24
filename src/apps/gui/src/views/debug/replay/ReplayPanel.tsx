@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ReplayF0Trace,
   ReplayFeatureFrame,
@@ -226,6 +226,20 @@ export default function ReplayPanel({
     )?.filter((layer) => (layer !== 12 && layer !== 13) || selectedModel?.has_f0 !== false) ?? [];
   const job = useRef<Job | null>(null);
   const nextId = useRef(1);
+  // 同じ入力の試行があれば、どちらから開いても古い方を基準にする。再描画で聴き比べを止めないよう、同じ組を保つ
+  const qualityPair = useMemo(() => {
+    if (!qualityTake) return null;
+    const [take, reference] = [
+      qualityTake,
+      ...takes.filter(
+        ({ id, manifest }) =>
+          id !== qualityTake.id && manifest.input_pcm_sha256 === qualityTake.manifest.input_pcm_sha256,
+      ),
+    ]
+      .flatMap((item) => (item.quality ? [{ ...item, quality: item.quality }] : []))
+      .sort((a, b) => b.id - a.id);
+    return take ? { take, reference: reference ?? null } : null;
+  }, [qualityTake, takes]);
   const clear = useCallback(() => {
     const current = job.current;
     job.current = null;
@@ -480,21 +494,10 @@ export default function ReplayPanel({
       </Suspense>
     );
   }
-  if (qualityTake?.quality && file) {
-    const reference = takes.find(
-      (take) =>
-        take.id !== qualityTake.id &&
-        take.quality &&
-        take.manifest.input_pcm_sha256 === qualityTake.manifest.input_pcm_sha256,
-    );
+  if (qualityPair && file) {
     return (
       <Suspense fallback={<p role="status">{t.loading}</p>}>
-        <QualityView
-          take={{ ...qualityTake, quality: qualityTake.quality }}
-          reference={reference?.quality ? { ...reference, quality: reference.quality } : null}
-          file={file}
-          onBack={() => setQualityTake(null)}
-        />
+        <QualityView {...qualityPair} file={file} onBack={() => setQualityTake(null)} />
       </Suspense>
     );
   }

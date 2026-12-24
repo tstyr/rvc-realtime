@@ -15,8 +15,8 @@ export default function BlindTest({
   baseline,
   comparison,
 }: {
-  baseline: ReplayWave;
-  comparison: ReplayWave;
+  baseline: ReplayWave & { id: number };
+  comparison: ReplayWave & { id: number };
 }) {
   const t = debugText(useStore((s) => s.lang));
   const players = useRef<[HTMLAudioElement | null, HTMLAudioElement | null]>([null, null]);
@@ -138,11 +138,11 @@ export default function BlindTest({
                   <td>{result.trials}</td>
                 </tr>
                 <tr>
-                  <th scope="row">{t.blindBaseline}</th>
+                  <th scope="row">{`${t.blindBaseline} (${t.replayTake} ${baseline.id})`}</th>
                   <td>{result.baseline}</td>
                 </tr>
                 <tr>
-                  <th scope="row">{t.blindComparison}</th>
+                  <th scope="row">{`${t.blindComparison} (${t.replayTake} ${comparison.id})`}</th>
                   <td>{result.comparison}</td>
                 </tr>
                 <tr>
