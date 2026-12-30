@@ -2,6 +2,10 @@
 
 [日本語](README.md) | [English](README_en.md) | [한국어](README_ko.md) | [中文](README_zh.md) | [Deutsch](README_de.md) | [Español](README_es.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [Русский](README_ru.md) | [Ελληνικά](README_el.md) | [العربية](README_ar.md) | [Bahasa Melayu](README_ms.md) | [Latina](README_la.md)
 
+> **rvc-realtime** 是 [w-okada/voice-changer](https://github.com/w-okada/voice-changer) v3 的分支，仅发布 Windows 版本。**[下载](https://github.com/tstyr/rvc-realtime/releases/latest)** · 最新说明与新增功能: [English](README_en.md)
+
+<img src="docs/images/app-en.png" width="720" alt="VCClient">
+
 使用 AI 的实时变声器。它运行在自研的推理引擎上，不需要 Python 或 PyTorch，
 每个下载包约 10 MB。仅用 CPU 即可运行，使用 GPU 时延迟更低。
 

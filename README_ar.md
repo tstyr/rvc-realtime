@@ -2,6 +2,10 @@
 
 [日本語](README.md) | [English](README_en.md) | [한국어](README_ko.md) | [中文](README_zh.md) | [Deutsch](README_de.md) | [Español](README_es.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [Русский](README_ru.md) | [Ελληνικά](README_el.md) | [العربية](README_ar.md) | [Bahasa Melayu](README_ms.md) | [Latina](README_la.md)
 
+> **rvc-realtime** نسخة متفرعة (fork) من [w-okada/voice-changer](https://github.com/w-okada/voice-changer) v3، وتُنشر حزم Windows فقط. **[التنزيل](https://github.com/tstyr/rvc-realtime/releases/latest)** · أحدث دليل والميزات المضافة: [English](README_en.md)
+
+<img src="docs/images/app-en.png" width="720" alt="VCClient">
+
 مغيّر صوت يعمل في الوقت الفعلي ويستخدم الذكاء الاصطناعي. يعمل بمحرك استدلال خاص به دون Python أو PyTorch،
 وحجم كل حزمة تنزيل نحو 10 MB. يعمل على CPU وحده، ومع GPU يقلّ التأخير.
 

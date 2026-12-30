@@ -2,6 +2,10 @@
 
 [日本語](README.md) | [English](README_en.md) | [한국어](README_ko.md) | [中文](README_zh.md) | [Deutsch](README_de.md) | [Español](README_es.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [Русский](README_ru.md) | [Ελληνικά](README_el.md) | [العربية](README_ar.md) | [Bahasa Melayu](README_ms.md) | [Latina](README_la.md)
 
+> **rvc-realtime** ialah fork [w-okada/voice-changer](https://github.com/w-okada/voice-changer) v3. Hanya keluaran Windows diterbitkan. **[Muat turun](https://github.com/tstyr/rvc-realtime/releases/latest)** · Panduan terkini dan fungsi tambahan: [English](README_en.md)
+
+<img src="docs/images/app-en.png" width="720" alt="VCClient">
+
 Penukar suara masa nyata yang menggunakan AI. Ia berjalan pada enjin inferens sendiri tanpa Python atau PyTorch, dan
 setiap muat turun bersaiz kira-kira 10 MB. Ia berfungsi dengan CPU sahaja, dan GPU memberikan kelewatan yang lebih rendah.
 

@@ -2,6 +2,10 @@
 
 [日本語](README.md) | [English](README_en.md) | [한국어](README_ko.md) | [中文](README_zh.md) | [Deutsch](README_de.md) | [Español](README_es.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [Русский](README_ru.md) | [Ελληνικά](README_el.md) | [العربية](README_ar.md) | [Bahasa Melayu](README_ms.md) | [Latina](README_la.md)
 
+> Το **rvc-realtime** είναι fork του [w-okada/voice-changer](https://github.com/w-okada/voice-changer) v3. Διατίθενται εκδόσεις μόνο για Windows. **[Λήψη](https://github.com/tstyr/rvc-realtime/releases/latest)** · Ενημερωμένος οδηγός και πρόσθετες λειτουργίες: [English](README_en.md)
+
+<img src="docs/images/app-en.png" width="720" alt="VCClient">
+
 Πρόγραμμα αλλαγής φωνής σε πραγματικό χρόνο με χρήση τεχνητής νοημοσύνης. Εκτελείται με δική του μηχανή συμπερασμού, χωρίς
 Python ή PyTorch, και κάθε πακέτο λήψης είναι περίπου 10 MB. Λειτουργεί και μόνο με CPU, ενώ με GPU η καθυστέρηση είναι μικρότερη.
 
