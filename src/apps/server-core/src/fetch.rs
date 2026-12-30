@@ -71,7 +71,8 @@ pub fn fetch_verified(job: &Job) -> Result<(), String> {
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(30))
         .redirects(0) // リダイレクトは自分でたどる (行き先も HTTPS だけにするため)
-        .try_proxy_from_env(true)
+        // http:// を許すのはテストだけで、行き先は 127.0.0.1。環境変数のプロキシには渡さない
+        .try_proxy_from_env(!job.allow_http)
         .user_agent(concat!("vcclient/", env!("CARGO_PKG_VERSION")))
         .build();
     const ATTEMPTS: u32 = 6;

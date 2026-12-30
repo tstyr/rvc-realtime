@@ -10,7 +10,6 @@
 //! - 複数のプロセスが同じ置き場へ同時に取得しないよう、ロックファイル (`.download.lock`) を OS のファイルロックで
 //!   押さえる。ロックはプロセスが終わると (異常終了や電源断でも) 外れるので、ファイルが残っていても次の取得を妨げない。
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::{
     fs::{File, TryLockError},
     io::{Read, Seek, SeekFrom, Write},
@@ -189,23 +188,6 @@ fn marker_ok(item: &Item) -> bool {
             .is_ok_and(|t| t.trim() == format!("{} {}", item.spec.sha256, item.spec.bytes))
 }
 
-fn sha256_of(path: &Path, stop: &AtomicBool) -> std::io::Result<String> {
-    let mut file = std::fs::File::open(path)?;
-    let mut hash = Sha256::new();
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        if stop.load(Ordering::Acquire) {
-            return Err(std::io::Error::other("stopped"));
-        }
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buf[..n]);
-    }
-    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
-}
-
 impl SharedModels {
     /// `hubert` / `rmvpe` は実際に使う場所 (明示されていなければデータディレクトリの下)。
     /// 自動取得が有効で不足があれば、すぐに取得を始める。
@@ -342,8 +324,9 @@ impl SharedModels {
 
     /// 不足しているものの取得を (もう一度) 試す。自動取得が無効でも、利用者が明示して呼んだときは取得する。
     pub fn request_download(&self) {
-        *self.inner.kick.lock().unwrap() = true;
+        // force を先に立てる。逆だと、その間に動き出した取得スレッドが「取得してよい」を見落とす
         self.inner.force.store(true, Ordering::Release);
+        *self.inner.kick.lock().unwrap() = true;
         self.inner.kick_cv.notify_all();
     }
 }
@@ -492,7 +475,7 @@ impl Inner {
         self.set(index, |s| {
             *s = file_status(SharedState::Verifying, total, total)
         });
-        let got = sha256_of(path, &self.stop)
+        let got = crate::fetch::sha256_file(path, &|| self.stopped())
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         Ok(got == self.items[index].spec.sha256)
     }
@@ -545,7 +528,8 @@ impl Inner {
             .timeout_connect(Duration::from_secs(15))
             .timeout_read(Duration::from_secs(30))
             .redirects(0) // リダイレクトは自分でたどる (行き先も HTTPS だけにするため)
-            .try_proxy_from_env(true)
+            // http:// を許すのはテストだけで、行き先は 127.0.0.1。環境変数のプロキシには渡さない
+            .try_proxy_from_env(!self.opts.test_allow_http)
             .user_agent(concat!("vcclient/", env!("CARGO_PKG_VERSION")))
             .build();
         const ATTEMPTS: u32 = 6;

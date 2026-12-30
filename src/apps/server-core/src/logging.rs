@@ -207,6 +207,11 @@ pub fn scrub(text: &str, secrets: &[String], data_dir: Option<&str>, home: Optio
     }
     places.sort_by_key(|p| std::cmp::Reverse(p.0.len()));
     for (from, to) in places {
+        // Windows の `\` は、引用符つきの値 (`{:?}`) の中では `\\` と書かれる
+        let quoted = from.replace('\\', "\\\\");
+        if quoted != from {
+            out = out.replace(&quoted, to);
+        }
         out = out.replace(from, to);
     }
     if out.contains(['\n', '\r']) {
@@ -612,6 +617,15 @@ mod tests {
             Some(r"C:\Users\bob"),
         );
         assert_eq!(s, r"open <data>\models\x and ~\Desktop\v.pth");
+        // 引用符の中では `\` が 2 つになる。ログの多くはこの形で書く
+        let dir = r"C:\Users\bob\AppData\Roaming\vcclient";
+        let s = scrub(
+            &format!("data_dir={dir:?} log_dir={:?}", format!(r"{dir}\logs")),
+            &[],
+            Some(dir),
+            Some(r"C:\Users\bob"),
+        );
+        assert_eq!(s, r#"data_dir="<data>" log_dir="<data>\\logs""#);
         // 改行は 1 行に収める
         assert_eq!(scrub("a\nb\r\nc", &[], None, None), "a\\nb\\nc");
     }
