@@ -393,6 +393,87 @@ async fn replay_requires_auth_valid_audio_and_a_selected_model() {
     server.shutdown().await;
 }
 
+/// LAN で待ち受けていてトークンが無いとき: ほかのサイトのドメインを、この計算機の IP に向けたページ (DNS リバインディング) からの
+/// GET には Origin が付かない。Host で断る。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lan_server_without_a_token_rejects_foreign_host_names() {
+    let open = |token: Option<&str>| {
+        let data = data_dir(&format!("lan-{}", token.is_some()));
+        let _ = std::fs::remove_dir_all(&data);
+        let cfg = ServerConfig {
+            token: token.map(str::to_string),
+            hostnames: vec!["mypc".into()],
+            allowed_origins: vec!["https://App.Example/".into()],
+            ..ServerConfig::default()
+        };
+        async move {
+            let core = ServerCore::new(ServerCoreOptions {
+                hubert: data.join("none"),
+                rmvpe: data.join("none"),
+                data_dir: data,
+                cache_dir: None,
+                device_rate: 48_000,
+                device_period_ms: 10,
+                thread_priority: Default::default(),
+                process_priority: Default::default(),
+                shared: Default::default(),
+                all_audio_devices: false,
+            })
+            .unwrap();
+            let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+            let task = tokio::spawn(vcclient_server::serve(
+                listener,
+                Arc::new(core),
+                cfg,
+                async {
+                    let _ = rx.await;
+                },
+            ));
+            (SocketAddr::from(([127, 0, 0, 1], port)), tx, task)
+        }
+    };
+    let get = |addr: SocketAddr, path: &'static str, headers: Vec<(&'static str, &'static str)>| async move {
+        tokio::task::spawn_blocking(move || http_raw(addr, "GET", path, &headers, b""))
+            .await
+            .unwrap()
+    };
+    let (addr, stop, task) = open(None).await;
+    for host in [
+        "192.168.0.3:18888",
+        "mypc:18888",
+        "MyPC.local",
+        "app.example",
+    ] {
+        let (code, body) = get(addr, "/api/v1/status", vec![("Host", host)]).await;
+        assert_eq!(code, 200, "{host}: {body}");
+    }
+    let (code, body) = get(addr, "/api/v1/logs", vec![("Host", "evil.example:18888")]).await;
+    assert_eq!(
+        (code, body["error"]["code"].as_str()),
+        (403, Some("forbidden"))
+    );
+    // 許可した Origin は、末尾の / と大文字を除いて比べる
+    let origin = vec![("Host", "mypc"), ("Origin", "https://app.example")];
+    assert_eq!(get(addr, "/api/v1/status", origin).await.0, 200);
+    let _ = stop.send(());
+    let _ = task.await;
+
+    // トークンがあれば、読めるのはトークンを知っている側だけなので、名前は問わない。記号は符号化されて届く
+    let (addr, stop, task) = open(Some("a+b/c")).await;
+    let foreign = || vec![("Host", "voice.example")];
+    assert_eq!(get(addr, "/api/v1/status", foreign()).await.0, 401);
+    for path in [
+        "/api/v1/status?token=a%2Bb%2Fc",
+        "/api/v1/status?token=a+b/c",
+    ] {
+        assert_eq!(get(addr, path, foreign()).await.0, 200, "{path}");
+    }
+    let _ = stop.send(());
+    let _ = task.await;
+}
+
 async fn http(
     addr: SocketAddr,
     method: &'static str,
