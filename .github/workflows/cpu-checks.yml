@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request replaces the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   engine:
     runs-on: ubuntu-24.04
@@ -47,11 +52,47 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-target
         run: |
-          rustup toolchain install 1.96.1 --profile minimal --component rustfmt
+          rustup toolchain install 1.96.1 --profile minimal --component rustfmt,clippy
           for manifest in src/crates/rvcn/Cargo.toml src/apps/server-core/Cargo.toml src/apps/vcclient-server/Cargo.toml; do
             cargo +1.96.1 fmt --manifest-path "$manifest" --check
+            # Only the lints that point at likely bugs: style changes would make upstream merges harder.
+            cargo +1.96.1 clippy --locked --all-targets --manifest-path "$manifest" -- \
+              -A clippy::all -D clippy::correctness -D clippy::suspicious
             cargo +1.96.1 test --locked --manifest-path "$manifest"
           done
+
+  gui:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: "10.28.1"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+      - name: Check, test and build the GUI
+        working-directory: src/apps/gui
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm lint
+          pnpm format:check
+          pnpm test
+          pnpm build
+      - name: Install the libraries of the desktop window
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev
+      - name: Test the desktop window
+        working-directory: src/apps/gui/src-tauri
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-target
+        run: |
+          rustup toolchain install 1.96.1 --profile minimal --component rustfmt
+          cargo +1.96.1 fmt --check
+          cargo +1.96.1 test --locked
 
   # The C runtime of Windows reads a narrow path in the ANSI code page, so UTF-8 paths need a run on Windows.
   engine-windows:

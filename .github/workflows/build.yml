@@ -15,6 +15,11 @@ on:
 permissions:
   contents: read
 
+# 同じ PR に続けて push したら、古い実行は止める。main とタグの実行は止めない (配布物を作るため)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 env:
   RUST_VERSION: "1.96.1"
   NODE_VERSION: "24"
@@ -42,21 +47,15 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
           rustup target add x86_64-pc-windows-gnu
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - name: Check offline audio analysis with synthetic inputs
-        run: |
-          node --test src/apps/gui/tools/test-debug-acoustics.mjs \
-            src/apps/gui/tools/test-adaptive-formant.mjs \
-            src/apps/gui/tools/test-feature-pca.mjs \
-            src/apps/gui/tools/test-live-workspace.mjs
       - name: ビルド
         run: bash tools/package/package_windows.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: vcclient-windows-x86_64
           path: dist-package/*.zip
@@ -71,7 +70,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: vcclient-windows-x86_64
           path: artifacts
