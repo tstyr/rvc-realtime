@@ -58,6 +58,15 @@ vcclient-server: ボイスチェンジャーのサーバ (server-core + REST / W
                         (auto = CPU バックエンドで変換している間だけ HIGH_PRIORITY_CLASS、それ以外は NORMAL)
 ";
 
+/// `--max-*` の値を、バイト数にする。大きすぎる値は、桁あふれで小さな上限になってしまわないように断る。
+fn size_limit(value: &str, unit: u64) -> Option<u64> {
+    value
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(unit)
+        .filter(|n| usize::try_from(*n).is_ok())
+}
+
 /// 推測されにくいトークン (このプロセスの間だけ有効)。標準ライブラリのハッシュの種 (プロセスごとに乱数) から作る。
 fn random_token() -> String {
     use std::hash::{BuildHasher, Hasher};
@@ -243,24 +252,27 @@ fn main() {
             "--gui-app" => gui_app_path = Some(value("--gui-app").into()),
             "--allow-lan" => allow_lan = true,
             "--allow-origin" => cfg.allowed_origins.push(value("--allow-origin")),
-            "--token" => cfg.token = Some(value("--token")),
+            "--token" => {
+                let token = value("--token");
+                // 空のトークンは、認証があるように見えて誰でも通れる (環境変数が空だったときに起きる)
+                if token.is_empty() {
+                    fail("--token の値が空です".into());
+                }
+                cfg.token = Some(token);
+            }
             "--max-upload-mb" => {
-                cfg.max_upload_bytes = value("--max-upload-mb")
-                    .parse::<usize>()
-                    .unwrap_or_else(|_| fail("--max-upload-mb は整数".into()))
-                    << 20
+                cfg.max_upload_bytes = size_limit(&value("--max-upload-mb"), 1 << 20)
+                    .unwrap_or_else(|| fail("--max-upload-mb は整数".into()))
+                    as usize
             }
             "--max-index-mb" => {
-                cfg.max_index_bytes = value("--max-index-mb")
-                    .parse::<u64>()
-                    .unwrap_or_else(|_| fail("--max-index-mb は整数".into()))
-                    << 20
+                cfg.max_index_bytes = size_limit(&value("--max-index-mb"), 1 << 20)
+                    .unwrap_or_else(|| fail("--max-index-mb は整数".into()))
             }
             "--max-icon-kb" => {
-                cfg.max_icon_bytes = value("--max-icon-kb")
-                    .parse::<usize>()
-                    .unwrap_or_else(|_| fail("--max-icon-kb は整数".into()))
-                    << 10
+                cfg.max_icon_bytes = size_limit(&value("--max-icon-kb"), 1 << 10)
+                    .unwrap_or_else(|| fail("--max-icon-kb は整数".into()))
+                    as usize
             }
             "--import-dir" => cfg.import_dirs.push(value("--import-dir").into()),
             "--web-dir" => cfg.web_dir = Some(value("--web-dir").into()),
@@ -311,6 +323,11 @@ fn main() {
             other => fail(format!("不明なオプション: {other}")),
         }
     }
+    if let Some(dir) = backend_dir {
+        // SAFETY: まだほかのスレッドを作っていない (tokio とログの書き込みスレッドより前)。
+        // ログの最初にバックエンドの一覧を調べるので、それより前に渡す必要もある。
+        unsafe { std::env::set_var("RVCN_BACKEND_DIR", dir) };
+    }
     // macOS の .app の中の実行ファイルとして、引数なしで起動された (アイコンをダブルクリックした) ときはウィンドウつき
     if std::env::args().len() == 1 && in_app_bundle() {
         gui = true;
@@ -342,7 +359,7 @@ fn main() {
         );
     }
     // ウィンドウつきのときは、同じ PC のほかのプログラムから勝手に操作されないように、トークンを必ず付ける
-    if gui && cfg.token.as_deref().is_none_or(str::is_empty) {
+    if gui && cfg.token.is_none() {
         cfg.token = Some(random_token());
     }
     let gui_app = gui.then(|| gui_app(gui_app_path).unwrap_or_else(|e| fail(e)));
@@ -381,10 +398,6 @@ fn main() {
         vcclient_server::start_logging("vcclient-server", log, &all_args, cfg.token.as_deref())
     {
         eprintln!("注意: {e}");
-    }
-    if let Some(dir) = backend_dir {
-        // SAFETY: まだスレッドを作っていない (main の先頭、tokio の起動前)。
-        unsafe { std::env::set_var("RVCN_BACKEND_DIR", dir) };
     }
     // HTTPS: 証明書の指定か、自己署名 (名前 = localhost、この PC のアドレスとホスト名、待ち受けアドレス、--allow-origin のホスト)
     cfg.hostnames = vcclient_server::tls::hostname().into_iter().collect();
@@ -556,5 +569,19 @@ fn main() {
     if let Err(e) = result {
         eprintln!("{e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::size_limit;
+
+    #[test]
+    fn size_limits_do_not_wrap_around() {
+        assert_eq!(size_limit("512", 1 << 20), Some(512 << 20));
+        assert_eq!(size_limit("0", 1 << 10), Some(0));
+        for bad in ["", "-1", "1.5", "17592186044416"] {
+            assert_eq!(size_limit(bad, 1 << 20), None, "{bad}");
+        }
     }
 }

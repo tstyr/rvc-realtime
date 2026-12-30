@@ -264,11 +264,30 @@ fn own_lan_origin(origin: &str, host_header: &str, hostnames: &[String]) -> bool
     if rest.is_empty() || !rest.eq_ignore_ascii_case(host_header) {
         return false;
     }
-    let host = host_only(rest);
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    bare.parse::<std::net::IpAddr>().is_ok()
+    own_name(host_only(rest), hostnames)
+}
+
+/// IP アドレスそのものか、この計算機のホスト名 (`<名前>` / `<名前>.local`) か。
+fn own_name(host: &str, hostnames: &[String]) -> bool {
+    host.parse::<std::net::IpAddr>().is_ok()
         || hostnames.iter().any(|h| {
             host.eq_ignore_ascii_case(h) || host.eq_ignore_ascii_case(&format!("{h}.local"))
+        })
+}
+
+/// LAN で待ち受けていてトークンが無いときに、この Host ヘッダの要求を受けてよいか。
+/// ブラウザは、同じオリジンへの GET に Origin を付けない。攻撃者のドメインをこの計算機の IP に解決させたページ
+/// (DNS リバインディング) からの GET は Host でしか見分けられず、受けるとモデルの一覧やログを読まれる。
+/// 許可した Origin のホストも受ける。Host の無い要求 (HTTP/1.0) は、ブラウザからは来ないので通す。
+fn own_lan_host(host_header: &str, hostnames: &[String], allowed_origins: &[String]) -> bool {
+    let host = host_only(host_header);
+    host.is_empty()
+        || host.eq_ignore_ascii_case("localhost")
+        || own_name(host, hostnames)
+        || allowed_origins.iter().any(|origin| {
+            origin
+                .split_once("://")
+                .is_some_and(|(_, rest)| host_only(rest).eq_ignore_ascii_case(host))
         })
 }
 
@@ -294,8 +313,35 @@ fn same_token(a: &str, b: &str) -> bool {
             == 0
 }
 
+/// クエリの `token=` が正しいか。画面は `encodeURIComponent` か `URLSearchParams` で書くので、記号を含むトークンは
+/// 符号化されて届く (`+` は %2B、空白は `+` か %20)。手で書いた、符号化していない値もそのまま受ける。
+fn query_token(query: &str, token: &str) -> bool {
+    let Some(value) = query.split('&').find_map(|kv| kv.strip_prefix("token=")) else {
+        return false;
+    };
+    let mut decoded = Vec::with_capacity(value.len());
+    let mut rest = value.as_bytes();
+    while let [first, tail @ ..] = rest {
+        let hex = match tail {
+            [a, b, ..] if *first == b'%' => std::str::from_utf8(&[*a, *b])
+                .ok()
+                .and_then(|h| u8::from_str_radix(h, 16).ok()),
+            _ => None,
+        };
+        decoded.push(match (hex, first) {
+            (Some(byte), _) => byte,
+            (None, b'+') => b' ',
+            (None, byte) => *byte,
+        });
+        rest = if hex.is_some() { &tail[2..] } else { tail };
+    }
+    same_token(value, token)
+        || std::str::from_utf8(&decoded).is_ok_and(|decoded| same_token(decoded, token))
+}
+
 /// 全リクエスト共通:
 /// - Host: ループバックで待ち受けているときは localhost / 127.0.0.1 / ::1 だけ (DNS リバインディング対策)。
+///   LAN で待ち受けていてトークンが無いときは、IP アドレスとこの計算機の名前だけ ([`own_lan_host`])。
 /// - Origin: ブラウザが付ける。付いていれば許可リストにあるものだけ (別サイトのページからの操作を防ぐ)。
 /// - トークン: 設定されていれば必須。
 async fn guard(State(app): State<App>, request: Request, next: Next) -> Response {
@@ -324,20 +370,24 @@ async fn guard(State(app): State<App>, request: Request, next: Next) -> Response
             .unwrap_or_default(),
         h => h.to_string(),
     };
-    if app.addr.ip().is_loopback() {
-        let host = host_only(&host_value).to_ascii_lowercase();
-        if !matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1") {
-            log_warn!(
-                "http",
-                "rejected (unexpected Host header) method={method} path={path} host={host:?} from={from}"
-            );
-            return ApiError(
-                StatusCode::FORBIDDEN,
-                "forbidden",
-                "unexpected Host header".into(),
-            )
-            .into_response();
-        }
+    let host = host_only(&host_value).to_ascii_lowercase();
+    let refused = if app.addr.ip().is_loopback() {
+        (!matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1"))
+            .then_some("unexpected Host header")
+    } else {
+        (app.cfg.token.is_none()
+            && !own_lan_host(&host_value, &app.cfg.hostnames, &app.cfg.allowed_origins))
+        .then_some(
+            "unexpected Host header: open the server by its IP address or host name, \
+             or start it with --token or --allow-origin",
+        )
+    };
+    if let Some(message) = refused {
+        log_warn!(
+            "http",
+            "rejected (unexpected Host header) method={method} path={path} host={host:?} from={from}"
+        );
+        return ApiError(StatusCode::FORBIDDEN, "forbidden", message.into()).into_response();
     }
     let origin = text(header::ORIGIN).to_string();
     let origin = origin.as_str();
@@ -404,18 +454,12 @@ async fn guard(State(app): State<App>, request: Request, next: Next) -> Response
         let bearer = text(header::AUTHORIZATION)
             .strip_prefix("Bearer ")
             .unwrap_or("");
-        let query = request
-            .uri()
-            .query()
-            .unwrap_or("")
-            .split('&')
-            .find_map(|kv| kv.strip_prefix("token="))
-            .unwrap_or("");
+        let query = request.uri().query().unwrap_or("");
         let allowed = if path == "/ws/live-debug" {
             same_token(bearer, token)
                 || live_debug::socket_token(text(header::SEC_WEBSOCKET_PROTOCOL), token)
         } else {
-            same_token(bearer, token) || same_token(query, token)
+            same_token(bearer, token) || query_token(query, token)
         };
         if !allowed {
             log_warn!(
@@ -1380,6 +1424,9 @@ async fn fallback(State(app): State<App>, req: Request) -> Response {
                     (header::CONTENT_TYPE, kind),
                     (header::CACHE_CONTROL, cache),
                     (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                    // ほかのサイトのページに埋め込ませない (見えない枠に重ねて押させる攻撃への対策)
+                    (header::X_FRAME_OPTIONS, "SAMEORIGIN"),
+                    (header::CONTENT_SECURITY_POLICY, "frame-ancestors 'self'"),
                 ],
                 bytes,
             )
@@ -1613,19 +1660,32 @@ async fn audio_session(mut socket: WebSocket, app: App, _guard: BusyGuard) {
 
 // ------------------------------------------------------------------------------------------------- WebSocket: 状態通知
 
+/// 状態通知の接続の枠。接続の確立に失敗したときも、放した時点で枠が空く。
+struct EventSlot(Arc<AtomicUsize>);
+impl EventSlot {
+    fn take(clients: &Arc<AtomicUsize>) -> Option<EventSlot> {
+        let slot = EventSlot(clients.clone());
+        (clients.fetch_add(1, Ordering::AcqRel) < 16).then_some(slot)
+    }
+}
+impl Drop for EventSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 async fn ws_events(State(app): State<App>, ws: WebSocketUpgrade) -> Response {
-    if app.event_clients.fetch_add(1, Ordering::AcqRel) >= 16 {
-        app.event_clients.fetch_sub(1, Ordering::AcqRel);
+    let Some(slot) = EventSlot::take(&app.event_clients) else {
         return ApiError(
             StatusCode::SERVICE_UNAVAILABLE,
             "conflict",
             "too many event clients".into(),
         )
         .into_response();
-    }
+    };
     ws.on_upgrade(move |socket| async move {
+        let _slot = slot;
         events_session(socket, &app).await;
-        app.event_clients.fetch_sub(1, Ordering::AcqRel);
     })
 }
 
@@ -1660,7 +1720,11 @@ async fn events_session(mut socket: WebSocket, app: &App) {
 
 // ------------------------------------------------------------------------------------------------- 組み立て
 
-pub fn router(server_core: Arc<ServerCore>, cfg: ServerConfig, addr: SocketAddr) -> Router {
+pub fn router(server_core: Arc<ServerCore>, mut cfg: ServerConfig, addr: SocketAddr) -> Router {
+    // ブラウザが送る Origin は小文字で、末尾に / が付かない。アドレスバーから写した形でも合うように直しておく
+    for origin in &mut cfg.allowed_origins {
+        *origin = origin.trim_end_matches('/').to_ascii_lowercase();
+    }
     let app = App {
         server_core,
         cfg: Arc::new(cfg),
@@ -1795,7 +1859,66 @@ pub async fn serve(
 
 #[cfg(test)]
 mod tests {
-    use super::own_lan_origin;
+    use super::{EventSlot, own_lan_host, own_lan_origin, query_token};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[test]
+    fn query_tokens_are_accepted_plain_and_encoded() {
+        let token = "a+b &%é";
+        for query in [
+            "token=a%2Bb%20%26%25%C3%A9", // encodeURIComponent
+            "token=a%2Bb+%26%25%C3%A9",   // URLSearchParams
+            "rev=3&token=a%2Bb%20%26%25%C3%A9",
+        ] {
+            assert!(query_token(query, token), "{query}");
+        }
+        assert!(query_token("token=a+b", "a+b"));
+        assert!(query_token("token=50%", "50%"));
+        for query in ["", "token=", "token=a", "tokens=a%2Bb", "token=%FF"] {
+            assert!(!query_token(query, token), "{query}");
+        }
+    }
+
+    #[test]
+    fn a_lan_server_without_a_token_answers_only_to_its_own_names() {
+        let names = vec!["mypc".to_string()];
+        let origins = vec!["https://voice.example:8443".to_string()];
+        for host in [
+            "192.168.0.3:18888",
+            "[fe80::1]:18888",
+            "localhost:18888",
+            "MyPC:18888",
+            "mypc.local",
+            "voice.example",
+            "",
+        ] {
+            assert!(own_lan_host(host, &names, &origins), "{host}");
+        }
+        for host in [
+            "evil.example:18888",
+            "192.168.0.3.evil.example:18888",
+            "mypc.evil.example",
+        ] {
+            assert!(!own_lan_host(host, &names, &origins), "{host}");
+        }
+    }
+
+    #[test]
+    fn event_slots_are_returned_even_without_a_session() {
+        let clients = Arc::new(AtomicUsize::new(0));
+        let held: Vec<_> = (0..16)
+            .map(|_| EventSlot::take(&clients).unwrap())
+            .collect();
+        for _ in 0..3 {
+            assert!(EventSlot::take(&clients).is_none());
+        }
+        drop(held);
+        assert_eq!(clients.load(Ordering::Relaxed), 0);
+        assert!(EventSlot::take(&clients).is_some());
+    }
 
     #[test]
     fn lan_origin_is_accepted_only_for_ip_addresses_and_the_own_hostname() {

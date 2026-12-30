@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "rvcn/file_open.hpp"
 
 namespace rvcn::pth {
 
@@ -105,7 +106,7 @@ class Checkpoint {
   size_t pkl_off_ = 0, pkl_size_ = 0;
 
   void read_file(const std::string& path) {
-    FILE* fp = std::fopen(path.c_str(), "rb");
+    FILE* fp = open_read(path);
     if (!fp) fail("cannot open " + path);
     std::fseek(fp, 0, SEEK_END);
     long n = std::ftell(fp);
@@ -352,9 +353,9 @@ class Checkpoint {
           if (numel > c.lim.max_tensor_elems) fail("pickle: tensor too large");
           t.shape.push_back(v);
         }
-        int64_t expect = 1;  // only contiguous tensors
-        for (size_t d = size.items.size(); d-- > 0;) {
-          if (numel > 0 && t.shape[d] > 1 && as_int(stride.items[d]) != expect)
+        int64_t expect = 1;  // only contiguous tensors (an empty one has no layout, and its sizes may be huge)
+        for (size_t d = size.items.size(); numel > 0 && d-- > 0;) {
+          if (t.shape[d] > 1 && as_int(stride.items[d]) != expect)
             fail("pickle: non-contiguous tensor");
           expect *= t.shape[d];
         }

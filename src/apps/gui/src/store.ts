@@ -22,6 +22,7 @@ import {
   type BrowserAudioSupport,
   type BrowserDevice,
 } from "./audio/browserAudio";
+import { ExclusiveSession } from "./audio/exclusiveSession";
 import { defaultLang, isLang, isRtl, translate, type Key, type Lang } from "./i18n";
 
 /** このブラウザを音声クライアントにするときの状態 (「ネットワーク」のとき)。選択はブラウザごとに localStorage に保存する。 */
@@ -248,7 +249,8 @@ export async function connect() {
       set({ status });
       // 変換が (ほかの操作で) 止まった / 経路がネットワークでなくなったら、このブラウザの音声も止める
       if (
-        browserAudio &&
+        // (開いている途中のものは止めない: 開始の直後は、始まる前の「停止中」の通知が後から届くことがある)
+        browserAudio.current &&
         (status.state === "stopped" || status.state === "error" || status.route.input !== "ws")
       ) {
         stopBrowserAudio();
@@ -318,7 +320,7 @@ export function dismissHint() {
 
 // ---- 操作
 
-let browserAudio: BrowserAudio | null = null;
+const browserAudio = new ExclusiveSession<BrowserAudio>();
 
 function setNet(patch: Partial<NetAudio>) {
   set({ net: { ...state.net, ...patch } });
@@ -335,42 +337,44 @@ export async function refreshBrowserDevices() {
 }
 
 function stopBrowserAudio() {
-  browserAudio?.stop();
-  browserAudio = null;
+  browserAudio.stop();
   if (state.net.running) setNet({ running: false, stats: null });
 }
 
 /** `retry`: デバイスが開けなかったとき、少し待って 1 回だけ開き直す (直前まで使っていた側が放し終えるのを待つ)。 */
 async function startBrowserAudio(retry = false) {
   const n = state.net;
-  if (!n.support.audio || !n.enabled || browserAudio) return;
+  if (!n.support.audio || !n.enabled || browserAudio.busy) return;
   const origin = client.baseUrl || window.location.origin;
   try {
     setNet({ error: null });
-    browserAudio = await BrowserAudio.start({
-      wsBase: origin.replace(/^http/, "ws"),
-      token: client.token,
-      inputId: n.inputId,
-      outputId: n.outputId,
-      monitorId: n.support.sinkId ? n.monitorId : null,
-      monitorGain: 10 ** ((state.settings?.global.monitor_gain_db ?? 0) / 20),
-      echoCancellation: n.echoCancellation,
-      noiseSuppression: n.noiseSuppression,
-      autoGainControl: n.autoGainControl,
-      onStats: (stats) => setNet({ stats }),
-      onEnd: (error) => {
-        browserAudio = null;
-        setNet({ running: false, stats: null, error });
-      },
-    });
+    const started = await browserAudio.start(() =>
+      BrowserAudio.start({
+        wsBase: origin.replace(/^http/, "ws"),
+        token: client.token,
+        inputId: n.inputId,
+        outputId: n.outputId,
+        monitorId: n.support.sinkId ? n.monitorId : null,
+        monitorGain: 10 ** ((state.settings?.global.monitor_gain_db ?? 0) / 20),
+        echoCancellation: n.echoCancellation,
+        noiseSuppression: n.noiseSuppression,
+        autoGainControl: n.autoGainControl,
+        onStats: (stats) => setNet({ stats }),
+        onEnd: (error) => {
+          browserAudio.ended();
+          setNet({ running: false, stats: null, error });
+        },
+      }),
+    );
+    if (!started) return;
     setNet({ running: true });
     // 許可が出たので、デバイス名が取れるようになる
     void refreshBrowserDevices();
   } catch (e) {
-    browserAudio = null;
     if (retry) {
       await new Promise((resolve) => setTimeout(resolve, 500));
-      if (isNetwork()) return startBrowserAudio(false);
+      // 待っている間に止めた / 経路を戻したなら、開かない
+      if (isNetwork() && isActive()) return startBrowserAudio(false);
     }
     setNet({ running: false, error: e instanceof Error ? e.message : String(e) });
   }
@@ -402,6 +406,7 @@ export const netActions = {
   },
 };
 
+const isActive = () => state.status?.state === "running" || state.status?.state === "loading";
 const isNetwork = () => state.status?.route.input === "ws" && state.status.route.output === "ws";
 
 const appliedTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -448,7 +453,7 @@ export const actions = {
       }
       if ("gpu_cache_max_gb" in patch) refreshCache().catch(() => undefined);
       if (patch.monitor_gain_db !== undefined)
-        browserAudio?.setMonitorGain(10 ** (patch.monitor_gain_db / 20));
+        browserAudio.current?.setMonitorGain(10 ** (patch.monitor_gain_db / 20));
     } catch (e) {
       report(e);
       // 表示を保存されている値に戻す

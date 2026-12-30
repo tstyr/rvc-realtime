@@ -205,6 +205,8 @@ pub struct PerfStatus {
     pub deadline_misses: u64,
     /// 滞留超過で捨てた入力 (ms)。
     pub input_dropped_ms: f64,
+    /// スピーカーへの出力がたまりすぎて捨てた量 (ms)。出力デバイスの時計が入力より遅いときや、処理が一時的に止まったあと。
+    pub output_dropped_ms: f64,
     /// デバイス入力の取りこぼし回数 / デバイス出力の不足回数。
     pub device_in_overruns: u64,
     pub device_out_underruns: u64,
@@ -479,6 +481,8 @@ struct PendingSave {
 
 /// 変更から書き込みまでの待ち時間。この間の変更は 1 回の書き込みにまとまる。
 const SAVE_DELAY: Duration = Duration::from_millis(300);
+/// 書けなかったときに、次に試すまでの待ち時間の上限。
+const SAVE_RETRY_MAX: Duration = Duration::from_secs(5);
 
 struct OfflineDebugLease<'a>(&'a AtomicBool);
 
@@ -510,6 +514,8 @@ struct Shared {
     pending_cv: Condvar,
     /// 書き込み中は保持する (flush が書き込みの完了を待てるように)。
     save_io: Mutex<()>,
+    /// 直前の保存に失敗した。
+    save_failed: AtomicBool,
     /// 変換スレッドの優先度について実際に行ったこと。
     thread_note: Mutex<String>,
     /// いまのエンジンが使っている GPU キャッシュの組 (掃除で消さない)。
@@ -853,31 +859,63 @@ impl Shared {
             .unwrap_or_else(|| self.opts.data_dir.join("cache"))
     }
 
-    /// たまっている変更を書く。
-    fn write_pending(&self) {
+    /// たまっている変更を書く。書けなかった分は、あとでもう一度書くために戻す (そのとき false)。
+    fn write_pending(&self) -> bool {
         let _io = self.save_io.lock().unwrap();
         let pending = std::mem::take(&mut *self.pending.lock().unwrap());
+        let mut written = true;
+        // 書けない間は何度も試すので、警告は最初だけ
+        let warned = self.save_failed.load(Ordering::Relaxed);
         if let Some(p) = pending.global {
             // 一時ファイルに書いてから rename (途中で落ちても壊れた設定ファイルが残らない)
             let result = write_atomic(
                 &self.opts.data_dir.join("settings.json"),
                 &serde_json::to_vec_pretty(&p).unwrap(),
             );
-            if let Err(e) = &result {
-                log_warn!("settings", "cannot write settings.json error={e:?}");
+            match result {
+                Ok(()) => self.log_saved(&p),
+                Err(e) => {
+                    if !warned {
+                        log_warn!(
+                            "settings",
+                            "cannot write settings.json; trying again later error={e:?}"
+                        );
+                    }
+                    written = false;
+                    // その間に新しい変更が積まれていれば、そちらが最新
+                    self.pending.lock().unwrap().global.get_or_insert(p);
+                }
             }
-            self.log_saved(&p);
         }
         for (id, settings) in pending.models {
-            // 消されたモデルの分は失敗するが、それでよい
-            if self.store.set_settings(&id, &settings).is_ok() {
-                log_info!(
+            match self.store.set_settings(&id, &settings) {
+                Ok(_) => log_info!(
                     "settings",
                     "model settings saved model={id:?} {}",
                     serde_json::to_string(&settings).unwrap_or_default()
-                );
+                ),
+                Err(e) if e.code == "io" => {
+                    if !warned {
+                        log_warn!(
+                            "settings",
+                            "cannot write the settings of model={id:?}; trying again later error={:?}",
+                            e.message
+                        );
+                    }
+                    written = false;
+                    self.pending
+                        .lock()
+                        .unwrap()
+                        .models
+                        .entry(id)
+                        .or_insert(settings);
+                }
+                // 消されたモデルの分は失敗するが、それでよい
+                Err(_) => {}
             }
         }
+        self.save_failed.store(!written, Ordering::Relaxed);
+        written
     }
 
     /// 保存した設定の、前回との違いを 1 行に書く (保存と同じ間引きなので、スライダーを動かしても 0.3 秒に 1 行まで)。
@@ -909,6 +947,7 @@ impl Shared {
     }
 
     fn saver(&self) {
+        let mut failures = 0u32;
         loop {
             {
                 let mut p = self.pending.lock().unwrap();
@@ -923,10 +962,18 @@ impl Shared {
                         .0;
                 }
             }
-            if !self.shutdown.load(Ordering::Acquire) {
-                std::thread::sleep(SAVE_DELAY);
+            // 書けなかったあとは、間隔を 5 秒まで延ばしながら試す
+            let until = Instant::now() + (SAVE_DELAY * (1 << failures.min(4))).min(SAVE_RETRY_MAX);
+            while Instant::now() < until && !self.shutdown.load(Ordering::Acquire) {
+                std::thread::sleep(SAVE_DELAY.min(until.saturating_duration_since(Instant::now())));
             }
-            self.write_pending();
+            if self.write_pending() {
+                failures = 0;
+            } else if self.shutdown.load(Ordering::Acquire) {
+                return; // 終了を待たせない (最後の 1 回は ServerCore の Drop が試す)
+            } else {
+                failures += 1;
+            }
         }
     }
 }
@@ -1110,6 +1157,7 @@ impl ServerCore {
             pending: Mutex::new(PendingSave::default()),
             pending_cv: Condvar::new(),
             save_io: Mutex::new(()),
+            save_failed: AtomicBool::new(false),
             thread_note: Mutex::new(String::new()),
             cache_in_use: Mutex::new(HashSet::new()),
             reset_lock: Mutex::new(()),
@@ -1194,8 +1242,8 @@ impl ServerCore {
         let model_save = (d.model == model_before && d.model_settings != settings_before)
             .then(|| d.model.clone().map(|id| (id, d.model_settings.clone())))
             .flatten();
-        drop(d);
         if after != before || model_save.is_some() {
+            // desired を持ったまま積む。放してから積むと、続けて起きた変更と順番が入れ替わり、古い方が保存されうる
             let mut p = self.shared.pending.lock().unwrap();
             if after != before {
                 p.global = Some(after);
@@ -1206,6 +1254,7 @@ impl ServerCore {
             drop(p);
             self.shared.pending_cv.notify_all();
         }
+        drop(d);
         self.shared.wake.notify_all();
         Ok(generation)
     }
@@ -1463,18 +1512,31 @@ impl ServerCore {
             }
             SampleState::Available | SampleState::Error => {}
         }
-        self.shared.sample_cancel.lock().unwrap().remove(id);
-        self.shared.set_sample(
-            id,
-            Some(SampleProgress {
-                id: id.to_string(),
-                state: SampleState::Queued,
-                bytes: 0,
-                total: spec.total_bytes(),
-                file: None,
-                error: None,
-            }),
-        );
+        {
+            // 確認と予約を続けて行う。間が空くと、同時に届いた 2 つの依頼が同じサンプルを 2 回登録する
+            let mut active = self.shared.samples.lock().unwrap();
+            if active.get(id).is_some_and(|p| {
+                matches!(
+                    p.state,
+                    SampleState::Queued | SampleState::Downloading | SampleState::Installing
+                )
+            }) {
+                return Ok(());
+            }
+            self.shared.sample_cancel.lock().unwrap().remove(id);
+            active.insert(
+                id.to_string(),
+                SampleProgress {
+                    id: id.to_string(),
+                    state: SampleState::Queued,
+                    bytes: 0,
+                    total: spec.total_bytes(),
+                    file: None,
+                    error: None,
+                },
+            );
+        }
+        self.shared.status.lock().unwrap().revision += 1;
         let shared = self.shared.clone();
         std::thread::Builder::new()
             .name("vc-sample".into())
@@ -1564,15 +1626,28 @@ impl ServerCore {
             GpuRuntimeState::Downloading | GpuRuntimeState::Installing => return Ok(()),
             GpuRuntimeState::Missing | GpuRuntimeState::Error => {}
         }
-        self.shared
-            .gpu_runtime_cancel
-            .store(false, Ordering::Release);
-        self.shared.set_gpu_runtime(Some(GpuRuntimeProgress {
-            state: GpuRuntimeState::Downloading,
-            bytes: 0,
-            file: None,
-            error: None,
-        }));
+        {
+            // 確認と予約を続けて行う (同時に届いた 2 つの依頼が、同じファイルへ書かないように)
+            let mut progress = self.shared.gpu_runtime.lock().unwrap();
+            if progress.as_ref().is_some_and(|p| {
+                matches!(
+                    p.state,
+                    GpuRuntimeState::Downloading | GpuRuntimeState::Installing
+                )
+            }) {
+                return Ok(());
+            }
+            self.shared
+                .gpu_runtime_cancel
+                .store(false, Ordering::Release);
+            *progress = Some(GpuRuntimeProgress {
+                state: GpuRuntimeState::Downloading,
+                bytes: 0,
+                file: None,
+                error: None,
+            });
+        }
+        self.shared.status.lock().unwrap().revision += 1;
         let shared = self.shared.clone();
         std::thread::Builder::new()
             .name("vc-gpu-runtime".into())
@@ -1808,7 +1883,11 @@ impl ServerCore {
             }
             let (next_global, keys) = settings::patched(&d.global, &global_patch)?;
             next_global.validate()?;
-            if let Some(backend) = rvcn::Backend::from_name(&next_global.backend) {
+            // バックエンドを指定したときだけ確かめる。保存してあるバックエンドがいま使えない計算機でも (プラグインが無い、
+            // 設定を別の OS から持ってきた)、音量やピッチは変えられるように
+            if global_patch.contains_key("backend")
+                && let Some(backend) = rvcn::Backend::from_name(&next_global.backend)
+            {
                 let st = rvcn::backend_status(backend);
                 if !st.available {
                     return Err(ServerCoreError::new(
@@ -2541,10 +2620,12 @@ struct WorkerLog {
     priority: String,
     miss: Burst,
     dropped: Burst,
+    output_dropped: Burst,
     device: Burst,
     /// 前回見た数: 入力の取りこぼし + 出力の不足 + モニタの不足 + モニタの破棄。
     xruns: u64,
     dropped_ms: f64,
+    output_dropped_ms: f64,
     summary_at: Instant,
     summary_blocks: u64,
     summary_misses: u64,
@@ -2622,9 +2703,11 @@ impl Worker {
                 priority: String::new(),
                 miss: Burst::new(BURST_WINDOW),
                 dropped: Burst::new(BURST_WINDOW),
+                output_dropped: Burst::new(BURST_WINDOW),
                 device: Burst::new(BURST_WINDOW),
                 xruns: 0,
                 dropped_ms: 0.0,
+                output_dropped_ms: 0.0,
                 summary_at: Instant::now(),
                 summary_blocks: 0,
                 summary_misses: 0,
@@ -2693,6 +2776,7 @@ impl Worker {
     fn reset_perf(&mut self) {
         self.log.xruns = 0;
         self.log.dropped_ms = 0.0;
+        self.log.output_dropped_ms = 0.0;
         self.log.summary_at = Instant::now();
         self.log.summary_blocks = 0;
         self.log.summary_misses = 0;
@@ -2849,6 +2933,17 @@ impl Worker {
             }
         }
         self.log.dropped_ms = p.input_dropped_ms;
+        if p.output_dropped_ms > self.log.output_dropped_ms {
+            let add = p.output_dropped_ms - self.log.output_dropped_ms;
+            if self.log.output_dropped.hit(add as u64) {
+                log_warn!(
+                    "perf",
+                    "output dropped (the output queue was over the limit) ms={add:.0} total_ms={:.0}",
+                    p.output_dropped_ms
+                );
+            }
+        }
+        self.log.output_dropped_ms = p.output_dropped_ms;
         let xruns = p.device_in_overruns
             + p.device_out_underruns
             + p.monitor_underruns
@@ -2879,6 +2974,15 @@ impl Worker {
             log_warn!(
                 "perf",
                 "input dropped ms={n} more in the last {:.0} s",
+                t.as_secs_f64()
+            );
+        }
+        if let Some((n, t)) = self.log.output_dropped.drain()
+            && n > 0
+        {
+            log_warn!(
+                "perf",
+                "output dropped ms={n} more in the last {:.0} s",
                 t.as_secs_f64()
             );
         }
@@ -3034,13 +3138,12 @@ impl Worker {
             r.process(block, &mut m.buf);
             &m.buf
         };
-        // モニタのデバイスの時計が遅いと、たまり続けて遅れが伸びる。0.25 秒 + 1 ブロックを超えていたら、たまった分を捨てる
+        // モニタのデバイスの時計が遅いと、たまり続けて遅れが伸びる。0.25 秒 + 1 ブロックを超えていたら、古い分を捨てる
         let queued = m.producer.len();
-        if queued > m.rate as usize / 4 + data.len() {
-            m.audio.flush_req.fetch_add(1, Ordering::AcqRel);
+        m.producer.push(data);
+        if trim_output(&m.audio, queued, data.len(), m.rate as usize, 0) > 0 {
             m.overruns += 1;
         }
-        m.producer.push(data);
     }
 
     /// スリープの抑止を、いまの状態に合わせる: 設定が有効で、変換が動いている間 (開始〜停止) だけ持つ。
@@ -3126,9 +3229,12 @@ impl Worker {
         self.close_io();
         self.engine = None;
         // 失敗したら止める (同じ失敗を繰り返さない)。望む状態も書き換える。
+        // ただし、失敗するまでの間に利用者が別のモデルを選ぶか、開始し直していたら、その指示は取り消さない。
         {
             let mut d = self.shared.desired.lock().unwrap();
-            d.running = false;
+            if d.start_epoch == self.desired.start_epoch && d.model == self.desired.model {
+                d.running = false;
+            }
             self.desired.running = false;
         }
         self.set_status(|s| {
@@ -3137,6 +3243,9 @@ impl Worker {
             s.backend_fallback = None;
             s.input_device = None;
             s.output_device = None;
+            s.noise_gate_open = None;
+            // 前の失敗の詳細を、今回の理由と並べて見せない (デバイスの失敗なら、呼び出し側があとで入れる)
+            s.device_error = None;
             s.last_error = Some(message);
         });
     }
@@ -3220,7 +3329,8 @@ impl Worker {
         let audio = Arc::new(AudioShared::new(0.0));
         let want_mic = route.input == InputKind::Mic;
         let want_spk = route.output == OutputKind::Speaker;
-        // リングは 2 秒分 (滞留の上限は設定側で別に管理する)。デバイスのレートは開くまで分からないので、上限の 192 kHz で取る
+        // リングは 192 kHz で 2 秒分以上 (デバイスのレートは開くまで分からないので、上限で取る。48 kHz なら 10 秒を超える)。
+        // 滞留の上限は別に管理する (入力: read_block、出力: write_block)
         let (in_prod, in_cons) = ring::ring(if want_mic { DEVICE_RING_FRAMES } else { 16 });
         let (out_prod, out_cons) = ring::ring(if want_spk { DEVICE_RING_FRAMES } else { 16 });
         let in_name = route
@@ -3768,9 +3878,15 @@ impl Worker {
         let Some(io) = self.io.as_mut() else { return };
         match &mut io.sink {
             Sink::Speaker { producer, .. } => {
-                self.perf.output_queue_ms =
-                    producer.len() as f64 * 1000.0 / self.rates.1.max(1) as f64;
+                let rate = self.rates.1.max(1) as usize;
+                let queued = producer.len();
+                self.perf.output_queue_ms = queued as f64 * 1000.0 / rate as f64;
                 producer.push(block);
+                // 出力デバイスの時計が入力より遅い、または処理が一時的に止まって入力をまとめて変換したときは、
+                // 出力がたまって遅れが伸びたままになる。上限を超えたら古い分を捨てて戻す
+                let max_backlog = self.desired.global.max_backlog_ms() as usize * rate / 1000;
+                let dropped = trim_output(&io.audio, queued, block.len(), rate, max_backlog);
+                self.perf.output_dropped_ms += dropped as f64 * 1000.0 / rate as f64;
             }
             Sink::Port => {
                 if let Some(id) = self.session {
@@ -4105,6 +4221,28 @@ impl Worker {
     }
 }
 
+/// 出力の待ち行列が上限を超えていたら、古い分を捨てるように出力側へ頼む。戻り値: 捨てるサンプル数 (頼まなければ 0)。
+/// `queued`: このブロックを積む前の残量。上限は 1 ブロック + 「0.25 秒と `max_backlog` の長い方」で、ふだんの残量
+/// (0〜1 ブロック) では超えない。残すのは、このブロックと、次のブロックが遅れても途切れないための余裕 (最大 0.1 秒)。
+fn trim_output(
+    audio: &AudioShared,
+    queued: usize,
+    block: usize,
+    rate: usize,
+    max_backlog: usize,
+) -> usize {
+    if queued <= block + max_backlog.max(rate / 4) {
+        return 0;
+    }
+    let keep = block + block.min(rate / 10);
+    // 前に頼んだ分がまだ済んでいない (デバイスが止まっている) なら、重ねて頼まない
+    if audio.request_trim(keep) {
+        (queued + block).saturating_sub(keep)
+    } else {
+        0
+    }
+}
+
 /// 自然さの処理を反映する。バックエンドが対応しない組み合わせなら、どこでも使える接続位置の処理だけを残す。
 fn apply_quality(engine: &mut rvcn::Engine, quality: rvcn::Quality) -> rvcn::Result<()> {
     match engine.set_quality(quality) {
@@ -4127,12 +4265,8 @@ fn processing_percentile(sorted: &[f64], percentile: usize) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        GlobalSettings, InputKind, OutputKind, Persisted, Route, load_persisted,
-        processing_percentile,
-    };
+    use super::*;
     use serde_json::json;
-    use std::path::PathBuf;
 
     fn data_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("vc-settings-{name}-{}", std::process::id()));
@@ -4221,6 +4355,164 @@ mod tests {
         std::fs::create_dir(&bad).unwrap();
         assert!(load_persisted(&dir) == Persisted::default());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 共用モデルの場所だけを明示した (中身は空の) server-core。エンジンは作れないが、それ以外は動く。
+    fn core(dir: &Path) -> ServerCore {
+        let shared = dir.join("shared.pt");
+        std::fs::write(&shared, "x").unwrap();
+        ServerCore::new(ServerCoreOptions {
+            data_dir: dir.to_path_buf(),
+            hubert: shared.clone(),
+            rmvpe: shared,
+            cache_dir: None,
+            device_rate: 48_000,
+            device_period_ms: 10,
+            thread_priority: Default::default(),
+            process_priority: Default::default(),
+            shared: SharedOptions {
+                hubert_explicit: true,
+                rmvpe_explicit: true,
+                ..Default::default()
+            },
+            all_audio_devices: false,
+        })
+        .unwrap()
+    }
+
+    fn saved(dir: &Path) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(dir.join("settings.json")).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn settings_that_could_not_be_written_are_saved_later() {
+        let dir = data_dir("retry");
+        let core = core(&dir);
+        // 書けない状態: 同じ名前の、空でないフォルダがある
+        let blocked = dir.join("settings.json");
+        std::fs::create_dir_all(blocked.join("x")).unwrap();
+        core.patch_settings(&json!({"threads": 2})).unwrap();
+        core.flush();
+        assert!(blocked.is_dir());
+        core.patch_settings(&json!({"threads": 3, "output_gain_db": -6}))
+            .unwrap();
+        core.flush();
+        std::fs::remove_dir_all(&blocked).unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while !blocked.is_file() {
+            assert!(Instant::now() < until, "the settings were lost");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let global = &saved(&dir)["global"];
+        assert_eq!(global["threads"], 3);
+        assert_eq!(global["output_gain_db"], -6.0);
+        drop(core);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_last_of_many_simultaneous_changes_is_the_one_that_is_saved() {
+        let dir = data_dir("order");
+        let core = core(&dir);
+        std::thread::scope(|scope| {
+            for t in 0..4 {
+                let core = &core;
+                scope.spawn(move || {
+                    for i in 0..100 {
+                        core.patch_settings(&json!({"output_gain_db": -((t * 100 + i) % 60)}))
+                            .unwrap();
+                    }
+                });
+            }
+        });
+        core.flush();
+        let now = serde_json::to_value(core.settings().global).unwrap();
+        assert_eq!(saved(&dir)["global"], now);
+        drop(core);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_backend_that_is_missing_here_does_not_block_other_settings() {
+        let dir = data_dir("backend");
+        let missing = if cfg!(target_os = "macos") {
+            "directml"
+        } else {
+            "metal"
+        };
+        std::fs::write(
+            dir.join("settings.json"),
+            json!({"global": {"backend": missing}}).to_string(),
+        )
+        .unwrap();
+        let core = core(&dir);
+        assert_eq!(core.settings().global.backend, missing);
+        core.patch_settings(&json!({"output_gain_db": -3})).unwrap();
+        assert_eq!(core.settings().global.output_gain_db, -3.0);
+        let refused = core.patch_settings(&json!({"backend": missing}));
+        assert_eq!(refused.unwrap_err().code, "unsupported");
+        core.patch_settings(&json!({"backend": "cpu"})).unwrap();
+        drop(core);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failure_does_not_cancel_a_newer_start_or_model() {
+        let dir = data_dir("fail");
+        let core = core(&dir);
+        let mut worker = Worker::new(core.shared.clone());
+        // generation を進めないので、server-core 自身の変換スレッドは動かない
+        let set = |f: &dyn Fn(&mut Desired)| f(&mut core.shared.desired.lock().unwrap());
+        let running = || core.shared.desired.lock().unwrap().running;
+        set(&|d| {
+            d.running = true;
+            d.model = Some("a".into());
+        });
+        worker.desired = core.shared.desired.lock().unwrap().clone();
+        core.shared.status.lock().unwrap().noise_gate_open = Some(true);
+        worker.fail("broken".into());
+        assert!(!running());
+        let status = core.status();
+        assert_eq!(status.state, State::Error);
+        assert_eq!(status.last_error.as_deref(), Some("broken"));
+        assert_eq!(status.noise_gate_open, None);
+        // 失敗するまでの間に、別のモデルを選んだ / 開始し直した
+        for newer in [
+            (&|d: &mut Desired| d.model = Some("b".into())) as &dyn Fn(&mut Desired),
+            &|d: &mut Desired| d.start_epoch += 1,
+        ] {
+            set(&|d| d.running = true);
+            worker.desired = core.shared.desired.lock().unwrap().clone();
+            set(newer);
+            worker.fail("broken".into());
+            assert!(running());
+        }
+        drop(worker);
+        drop(core);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_an_overfull_output_queue_is_trimmed() {
+        let audio = AudioShared::new(0.0);
+        let (rate, block) = (48_000, 3840); // 80 ms
+        // ふだんの残量と、処理が少し遅れたあとの残量では何もしない
+        for queued in [0, block, block + rate / 4] {
+            assert_eq!(trim_output(&audio, queued, block, rate, 0), 0);
+        }
+        // 滞留の上限の設定 (0.4 秒) が長ければ、そちらに合わせる
+        assert_eq!(
+            trim_output(&audio, block + rate / 3, block, rate, 19_200),
+            0
+        );
+        // 超えたら、このブロックともう 1 ブロック分だけ残す
+        let queued = block + 19_200 + 1;
+        assert_eq!(
+            trim_output(&audio, queued, block, rate, 19_200),
+            queued + block - 2 * block
+        );
+        // デバイスが応答するまでは、重ねて数えない
+        assert_eq!(trim_output(&audio, queued, block, rate, 19_200), 0);
     }
 
     #[test]

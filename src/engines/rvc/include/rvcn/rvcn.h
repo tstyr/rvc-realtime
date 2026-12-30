@@ -16,6 +16,7 @@
  *
  * Threading: one engine / stream = one inference thread (the caller) + (threads-1) pool workers.
  * Calls on the same engine / stream must not overlap.
+ * Paths are UTF-8 on every platform (also on Windows, where they are not in the ANSI code page).
  * All functions return RVCN_OK (0) or a negative error code; rvcn_last_error() gives the text.
  */
 #ifndef RVCN_H

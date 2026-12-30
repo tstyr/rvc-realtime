@@ -33,14 +33,21 @@ SOLA、index 検索) はコア API の中で行われ、設定項目の名前と
   - 既定の待ち受けは 127.0.0.1。他のアドレスは `--listen ADDR --allow-lan` を両方付けたときだけ。
   - `Origin` ヘッダ (ブラウザが付ける) があれば許可リストと照合する。既定で許可するのは自分自身
     (`http://127.0.0.1:<port>`, `http://localhost:<port>`, `http://[::1]:<port>`) と Tauri
-    (`tauri://localhost`, `http(s)://tauri.localhost`)。追加は `--allow-origin`。`Origin` の無い要求 (ブラウザ以外) は通す。
+    (`tauri://localhost`, `http(s)://tauri.localhost`)。追加は `--allow-origin` (末尾の `/` と大文字は無視する)。
+    `Origin` の無い要求 (ブラウザ以外) は通す。
   - ループバックで待ち受けている間は `Host` が `localhost` / `127.0.0.1` / `::1` の要求だけを受ける (DNS リバインディング対策)。
+  - `--allow-lan` で LAN に出していて `--token` が無い間は、`Host` が IP アドレス、`localhost`、この PC のホスト名 (`<名前>` / `<名前>.local`)、
+    `--allow-origin` で許可したホストの要求だけを受ける。ブラウザは同じオリジンへの GET に `Origin` を付けないので、別のドメインを
+    この PC の IP に向けたページからの読み取りは `Host` でしか見分けられない。ルータなどが付けた別の名前で使うときは、`--token` か
+    `--allow-origin http://<名前>:<port>` を付ける。
   - 許可したオリジンからの CORS の事前確認 (`OPTIONS` + `Access-Control-Request-Method`) には 204 で答え、応答には
     `Access-Control-Allow-Origin: <そのオリジン>` を付ける (Tauri の WebView のように、画面とサーバのオリジンが違う場合のため)。
   - `--web-dir DIR` を付けると、`/api/` と `/ws/` 以外の GET に DIR の中のファイル (GUI。`src/apps/gui/dist`) を返す。
     ファイルの無いパス (拡張子なし) には `index.html` を返す。DIR の外には出られない。**GUI のファイルにはトークンを要求しない**
     (API と WebSocket には要求する。トークン付きのサーバの画面は `http://host:port/?token=T` で開く)。
-  - `--token T` を付けると、API と WebSocket の全要求に `Authorization: Bearer T` (ブラウザの WebSocket はヘッダを付けられないので `?token=T` も可) を要求する。
+  - `--token T` を付けると、API と WebSocket の全要求に `Authorization: Bearer T` (ブラウザの WebSocket はヘッダを付けられないので `?token=T` も可。
+    `T` に記号があるときは URL 用に符号化する) を要求する。空の `T` では起動しない。
+  - 画面のファイルには `X-Frame-Options: SAMEORIGIN` と `frame-ancestors 'self'` を付ける (ほかのサイトのページには埋め込めない)。
   - `--allow-lan` で LAN に出しているときは、**このサーバ自身が配信した画面** (`--web-dir`) からの要求を `--allow-origin` なしで受ける:
     `Origin` が `http(s)://<Host ヘッダと同じ host:port>` で、その host が IP アドレスそのものか、この PC のホスト名
     (`<名前>` / `<名前>.local`) のとき。任意のドメイン名は受けない (DNS リバインディングでは Origin と Host が攻撃者のドメインで
@@ -192,7 +199,7 @@ SOLA、index 検索) はコア API の中で行われ、設定項目の名前と
 | `noise_gate` | false | ノイズゲート。入力 (入力ゲインの後) の 10 ms ごとの RMS が `noise_gate_db` 未満の区間を、保持 250 ms のあと 30 ms かけて 0 に絞ってから変換する。入力が「エンジンの遅延 + 文脈 + 1 チャンク」より長く閉じていたら出力も消す。素通しにも効く | immediate |
 | `noise_gate_db` | −50 | −100〜0 (dBFS、RMS)。メーターの `input_level_db` はピークなので、同じ音でも数 dB〜十数 dB 高く出る。`status.noise_gate_open` を見て決める | immediate |
 | `loudness_follow` | 0 | 0〜1。出力の音量を入力の音量に合わせる強さ (RVC 公式の `1 − rms_mix_rate`)。10 ms ごとに 40 ms 窓の RMS を比べ、ずれを補正する。増幅は +12 dB まで。0 は補正せず、モデルの出力のまま。0 より大きいと、入力が完全な無音 (ノイズゲートが閉じたときなど) の区間は出力も無音になる。振幅が 1 を超えた分は切り取られるので、歪むときは `output_gain_db` を下げる。素通しには効かない | immediate |
-| `max_backlog_sec` | 0.40 | 0.05〜10.00。入力の滞留がこれを超えたら古い入力を捨てる | immediate |
+| `max_backlog_sec` | 0.40 | 0.05〜10.00。入力の滞留がこれを超えたら古い入力を捨てる。スピーカーへの出力の滞留の上限にも使う (0.25 秒より短くはならない) | immediate |
 | `passthrough` | false | 変換せず素通し | immediate |
 | `prevent_sleep` | true | 変換が動いている間 (開始〜停止)、システムのアイドルスリープを抑止する | immediate |
 | `gpu_cache_max_gb` | 4.0 | GPU バックエンドのキャッシュ (TensorRT のプランなど) の上限 (GB、0〜1024)。超えたら、使用中でないものを最後に使った時刻の古い順に消す。0 は使用中のものだけ残す | immediate |
@@ -422,7 +429,7 @@ TensorRT ならキャッシュの有無) での前回の実績 (`<data-dir>/buil
   "perf": {"blocks", "proc_window_blocks", "proc_ms_p50", "proc_ms_p95", "proc_ms_p99", "proc_ms_max", "proc_ms_last", "index_ms_last", "resample_ms_last", "deadline_misses",
            "input_dropped_ms", "device_in_overruns", "device_out_underruns",
            "monitor_underruns", "monitor_overruns", "monitor_ms_last",
-           "input_queue_ms", "output_queue_ms", "device_in_delay_ms", "device_out_delay_ms"},
+           "input_queue_ms", "output_queue_ms", "output_dropped_ms", "device_in_delay_ms", "device_out_delay_ms"},
   "input_level_db": -6.0, "output_level_db": -4.5,
   "noise_gate_open": bool | null,
   "ws": {"session", "in_sample_rate", "out_sample_rate", "queued_ms", "dropped_ms", "blocks_sent"} | null,
@@ -456,6 +463,10 @@ TensorRT ならキャッシュの有無) での前回の実績 (`<data-dir>/buil
 
 `perf.input_dropped_ms` は、**動作中に**処理が追いつかず、上限 (`max_backlog_sec`) を超えてたまった入力を捨てた量の累計。経路を
 開いた直後 (開始時、作り直しの後) は、たまっていたマイク入力を数えずに捨ててから変換を始める (その分の遅れを残さないため)。
+
+`perf.output_dropped_ms` は、スピーカーへ渡す前にたまりすぎて捨てた出力の累計。出力デバイスの時計が入力より遅いときや、処理が一時的に
+止まってたまった入力をまとめて変換したあとは、出力がたまって遅れが伸びたままになる。滞留が「1 チャンク + `max_backlog_sec` と 0.25 秒の
+長い方」を超えたら、直近の 1 チャンクと最大 0.1 秒の余裕だけを残し、残りを捨てて前後を約 5 ms 重ねてつなぐ。
 
 `sleep_inhibited` は、システムのアイドルスリープを抑止しているか。`prevent_sleep` が true で、変換が動いている間 (`start` から `stop` まで。
 素通しの間と、WebSocket の入力を待っている間も含む) だけ true。停止・エラー停止・プロセスの終了 (異常終了を含む) で解除される。

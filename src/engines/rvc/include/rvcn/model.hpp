@@ -13,6 +13,7 @@
 // `infer()` performs no dynamic allocation.
 #pragma once
 #include <cmath>
+#include <cstdint>
 #include "conv.hpp"
 #include "core.hpp"
 #include "pth.hpp"
@@ -223,7 +224,7 @@ class Synth {
         r.scale.clear();
       }
     }
-    if (bias) r.b = get(ck, wd_, p + ".bias");
+    if (bias) r.b = get(ck, wd_, p + ".bias", {d0});
     else r.b.assign(size_t(d0), 0.f);
     return r;
   }
@@ -238,7 +239,9 @@ class Synth {
   static int as_int(const pth::Checkpoint& ck, int h) {
     if (h < 0 || (ck.at(h).kind != pth::Kind::Int && ck.at(h).kind != pth::Kind::Bool))
       throw std::runtime_error("config: expected int");
-    return int(ck.at(h).i);
+    const int64_t v = ck.at(h).i;
+    if (v < INT32_MIN || v > INT32_MAX) throw std::runtime_error("config: integer out of range");
+    return int(v);
   }
   static std::vector<int> as_ints(const pth::Checkpoint& ck, int h) {
     if (h < 0 || (ck.at(h).kind != pth::Kind::List && ck.at(h).kind != pth::Kind::Tuple))
@@ -303,9 +306,26 @@ class Synth {
     feat_dim = 768;
     const int eg = ck.get(wd_, "emb_g.weight");
     if (eg < 0) throw std::runtime_error("emb_g.weight missing");
-    n_speakers = int(ck.at(eg).tensor.shape.at(0));
+    if (ck.at(eg).kind != pth::Kind::Tensor || ck.at(eg).tensor.shape.size() != 2)
+      throw std::runtime_error("emb_g.weight is not a speaker table");
+    const int64_t speakers = ck.at(eg).tensor.shape[0];
+    // The file is untrusted: every value that is divided by, multiplied or used as a size is limited here.  The limits
+    // are far above the official layouts.
+    const auto within = [](int v, int lo, int hi) { return v >= lo && v <= hi; };
+    const auto all_within = [&](const std::vector<int>& values, int hi) {
+      for (int v : values)
+        if (!within(v, 1, hi)) return false;
+      return true;
+    };
+    bool ranges = speakers >= 1 && speakers <= 100000 && within(n_heads, 1, 8) && within(n_layers, 1, 16) &&
+                  within(hidden, 16, 4096) && within(filter, 16, 16384) && within(up_init, 256, 8192) &&
+                  within(gin, 1, 4096) && within(ffn_k, 1, 63) && all_within(up_rates, 64) && all_within(up_k, 256) &&
+                  all_within(rb_k, 63);
+    for (const auto& d : rb_d) ranges = ranges && all_within(d, 63);
+    if (!ranges) throw std::runtime_error("unsupported model configuration (a value is out of range)");
+    n_speakers = int(speakers);
     if (rb_k.size() != 3 || rb_d.size() != 3 || up_rates.size() != 4 || up_k.size() != 4 || hidden != inter ||
-        hidden % (16 * n_heads) != 0 || filter % 16 != 0 || up_init % 256 != 0 || n_heads > 8 || n_layers > 16)
+        hidden % (16 * n_heads) != 0 || filter % 16 != 0 || up_init % 256 != 0)
       throw std::runtime_error("unsupported model configuration (supported: RVC v2 with 4 upsampling stages and 3 "
                                "resblock kernels, i.e. the official v2 32k / 40k / 48k layouts)");
     for (auto& d : rb_d)

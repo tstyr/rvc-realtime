@@ -162,6 +162,8 @@ export interface PerfStatus {
   /** 変換待ちの入力 (ms) / デバイスが取り出していない出力 (ms)。 */
   input_queue_ms?: number;
   output_queue_ms?: number;
+  /** スピーカーへの出力がたまりすぎて捨てた量 (ms)。 */
+  output_dropped_ms?: number;
   /** 音声デバイスが報告する遅れ (ms)。報告しないデバイスでは 0。 */
   device_in_delay_ms?: number;
   device_out_delay_ms?: number;
