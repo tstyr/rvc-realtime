@@ -2,6 +2,10 @@
 
 [日本語](README.md) | [English](README_en.md) | [한국어](README_ko.md) | [中文](README_zh.md) | [Deutsch](README_de.md) | [Español](README_es.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [Русский](README_ru.md) | [Ελληνικά](README_el.md) | [العربية](README_ar.md) | [Bahasa Melayu](README_ms.md) | [Latina](README_la.md)
 
+> **rvc-realtime**은 [w-okada/voice-changer](https://github.com/w-okada/voice-changer) v3의 포크이며, 배포 파일은 Windows용만 제공합니다. **[다운로드](https://github.com/tstyr/rvc-realtime/releases/latest)** · 최신 설명과 추가 기능: [English](README_en.md)
+
+<img src="docs/images/app-en.png" width="720" alt="VCClient">
+
 AI를 사용하는 실시간 보이스 체인저입니다. Python이나 PyTorch 없이 자체 추론 엔진으로 동작하며,
 배포 파일은 10 MB 정도입니다. CPU만으로도 동작하고, GPU가 있으면 지연이 더 짧아집니다.
 

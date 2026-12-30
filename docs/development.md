@@ -54,6 +54,7 @@ Invoke-RestMethod http://127.0.0.1:28781/api/v1/info
 - Rust は該当する crate で `cargo fmt --check` と `cargo test --locked`。モデルを使う試験は [サーバーの README](../src/apps/vcclient-server/README.md) を参照。
 - GPU の喪失からの復帰は、D3D12 対応 GPU のある Windows で `RVCN_TEST_ASSETS` を指定し、`src/apps/server-core` で `cargo test --locked --features test-hooks --test gpu_recovery` を実行する。サーバも `--features test-hooks` でビルドすると、環境変数 `RVCN_TEST_DEVICE_LOSS=50,50` (変換した回数。`build` は次の構築中) でデバイスを失わせられる。このビルドは配布しない。
 - `src/apps/gui` は `pnpm install --frozen-lockfile`、`pnpm lint`、`pnpm typecheck`、`pnpm format:check`、`pnpm test` (Node.js 24)。
+- 文書は `node tools/docs/check-links.mjs` で、リポジトリ内のリンクと見出しが切れていないかを確認する。
 - ウィンドウ (`src/apps/gui/src-tauri`) は、先に `pnpm build` で画面を作ってから `cargo test --locked`。Linux では `libwebkit2gtk-4.1-dev` が要る。
 
 GitHub Actions の **CPU checks** は、PR ごとに上のエンジン、Rust、GUI、ウィンドウ、インストーラーの検証を行います (GPU とモデルが必要な試験を除く)。Rust では、不具合の可能性が高いものに限って clippy も実行します。書き方だけの指摘は、上流との差分を増やさないために対象外です。

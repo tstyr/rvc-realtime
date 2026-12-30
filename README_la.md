@@ -2,6 +2,10 @@
 
 [日本語](README.md) | [English](README_en.md) | [한국어](README_ko.md) | [中文](README_zh.md) | [Deutsch](README_de.md) | [Español](README_es.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [Русский](README_ru.md) | [Ελληνικά](README_el.md) | [العربية](README_ar.md) | [Bahasa Melayu](README_ms.md) | [Latina](README_la.md)
 
+> **rvc-realtime** est furcatum (fork) ex [w-okada/voice-changer](https://github.com/w-okada/voice-changer) v3. Editiones tantum pro Windows eduntur. **[Deprome](https://github.com/tstyr/rvc-realtime/releases/latest)** · Dux recentissimus et functiones additae: [English](README_en.md)
+
+<img src="docs/images/app-en.png" width="720" alt="VCClient">
+
 Programma quod vocem ope AI statim convertit. Propria machina inferendi currit, sine Python et sine PyTorch, et
 quaeque sarcina depromenda circiter 10 MB est. Sola CPU currit; cum GPU mora brevior est.
 

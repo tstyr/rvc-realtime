@@ -73,6 +73,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
+      - name: Check the links between the documents
+        run: node tools/docs/check-links.mjs
       - name: Check, test and build the GUI
         working-directory: src/apps/gui
         run: |
