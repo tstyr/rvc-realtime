@@ -45,6 +45,7 @@
 #include <string>
 #include <vector>
 #include "core.hpp"
+#include "rvcn/file_open.hpp"
 
 namespace rvcn {
 
@@ -345,7 +346,7 @@ class FeatureIndex {
     FILE* f = nullptr;
     uint64_t size = 0, pos = 0;
     explicit Reader(const std::string& path) {
-      f = std::fopen(path.c_str(), "rb");
+      f = open_read(path);
       if (!f) throw std::runtime_error("index: cannot open " + path);
 #if defined(_WIN32)
       _fseeki64(f, 0, SEEK_END);

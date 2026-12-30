@@ -17,13 +17,15 @@ jobs:
       - name: Build the CPU engine and diagnostic tools
         run: |
           cmake -S src/engines/rvc -B "$RUNNER_TEMP/rvcn" -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/rvcn" --parallel 2 --target rvcn_static rvcn_pth rvcn_index rvcn_resample rvcn_f0_snapshot_test rvcn_loudness_test rvcn_quality_test
+          cmake --build "$RUNNER_TEMP/rvcn" --parallel 2 --target rvcn_static rvcn_pth rvcn_index rvcn_resample rvcn_f0_snapshot_test rvcn_loudness_test rvcn_quality_test rvcn_file_open_test
       - name: Check F0 frame alignment
         run: '"$RUNNER_TEMP/rvcn/rvcn_f0_snapshot_test"'
       - name: Check loudness following
         run: '"$RUNNER_TEMP/rvcn/rvcn_loudness_test"'
       - name: Check the natural voice options
         run: '"$RUNNER_TEMP/rvcn/rvcn_quality_test"'
+      - name: Check UTF-8 paths
+        run: '"$RUNNER_TEMP/rvcn/rvcn_file_open_test"'
       - name: Check common sample-rate conversions
         run: |
           "$RUNNER_TEMP/rvcn/rvcn_resample" --from 48000 --to 16000 --brief
@@ -50,6 +52,22 @@ jobs:
             cargo +1.96.1 fmt --manifest-path "$manifest" --check
             cargo +1.96.1 test --locked --manifest-path "$manifest"
           done
+
+  # The C runtime of Windows reads a narrow path in the ANSI code page, so UTF-8 paths need a run on Windows.
+  engine-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check UTF-8 paths on Windows
+        shell: bash
+        working-directory: src/engines/rvc
+        run: |
+          mkdir -p build-ci
+          g++ -std=c++20 -O1 -mavx2 -mfma -mf16c -static -I include -I src \
+            tests/file_open.cpp src/rvcn_c.cpp src/rvcn_stream.cpp -o build-ci/file_open_test.exe
+          ./build-ci/file_open_test.exe
 
   installer:
     runs-on: windows-latest

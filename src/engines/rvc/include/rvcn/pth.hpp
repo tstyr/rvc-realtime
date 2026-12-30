@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "rvcn/file_open.hpp"
 
 namespace rvcn::pth {
 
@@ -105,7 +106,7 @@ class Checkpoint {
   size_t pkl_off_ = 0, pkl_size_ = 0;
 
   void read_file(const std::string& path) {
-    FILE* fp = std::fopen(path.c_str(), "rb");
+    FILE* fp = open_read(path);
     if (!fp) fail("cannot open " + path);
     std::fseek(fp, 0, SEEK_END);
     long n = std::ftell(fp);

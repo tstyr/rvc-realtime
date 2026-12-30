@@ -66,6 +66,9 @@ add_executable(rvcn_loudness_test tests/loudness.cpp)
 target_link_libraries(rvcn_loudness_test PRIVATE rvcn)
 add_executable(rvcn_quality_test tests/quality.cpp)
 target_link_libraries(rvcn_quality_test PRIVATE rvcn)
+# UTF-8 paths through the C API
+add_executable(rvcn_file_open_test tests/file_open.cpp)
+target_link_libraries(rvcn_file_open_test PRIVATE rvcn rvcn_static)
 
 # Feature index (faiss IVF Flat file): reader and search check
 add_executable(rvcn_index tools/rvcn_index.cpp)
