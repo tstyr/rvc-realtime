@@ -27,7 +27,7 @@
 //! 使用量 (`usage`) と初期化 (`reset`) は同じ列挙 (`plan`) を使うので、画面に出る件数・サイズと、実際に消えるものは一致する。
 use crate::{
     cache,
-    models::{parse_meta, valid_id, write_atomic},
+    models::{is_import_staging, parse_meta, valid_id, write_atomic},
     settings::ModelSettings,
 };
 use serde::{Deserialize, Serialize};
@@ -282,9 +282,7 @@ fn plan(layout: &Layout, target: Target) -> Plan {
             for id in names(&models) {
                 let dir = models.join(&id);
                 // 取り込みの途中で落ちた残骸 (`.import-<pid>-<時刻>`) は、モデルと同じ扱いで片付ける
-                let staging = id.strip_prefix(".import-").is_some_and(|r| {
-                    !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit() || b == b'-')
-                });
+                let staging = is_import_staging(&id);
                 let own = match real_dir(&dir) {
                     Ok(true) if staging => true,
                     Ok(true) => {

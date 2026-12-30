@@ -138,9 +138,24 @@ fn slug(name: &str) -> String {
     while s.contains("--") {
         s = s.replace("--", "-");
     }
-    let s = s.trim_matches('-');
-    let s: String = s.chars().take(40).collect();
-    if s.is_empty() { "model".into() } else { s }
+    let s: String = s.trim_matches('-').chars().take(40).collect();
+    let s = s.trim_end_matches('-');
+    if s.is_empty() {
+        "model".into()
+    } else if reserved_on_windows(s) {
+        format!("model-{s}")
+    } else {
+        s.into()
+    }
+}
+
+/// Windows が装置の名前として予約している名前 (小文字で渡す)。この名前のフォルダは、エクスプローラーなどから扱えない。
+fn reserved_on_windows(name: &str) -> bool {
+    matches!(name, "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"].iter().any(|port| {
+            name.strip_prefix(port)
+                .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
+        })
 }
 
 fn nanos() -> u128 {
@@ -150,16 +165,77 @@ fn nanos() -> u128 {
         .unwrap_or(0)
 }
 
+/// 一時ファイルとフォルダの名前に付ける、このプロセスの中で重ならない接尾辞 (`<pid>-<時刻>-<連番>`)。
+/// 時計の刻みが粗い OS では、続けて呼ぶと時刻だけでは重なりうる。
+fn unique_suffix() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!(
+        "{}-{}-{}",
+        std::process::id(),
+        nanos(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
+}
+
+/// 取り込みの途中のフォルダの名前か (`.import-` のあとが数字と `-` だけ)。
+pub(crate) fn is_import_staging(name: &str) -> bool {
+    name.strip_prefix(".import-")
+        .is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+}
+
+/// 取り込みの途中で落ちた残骸のうち、古いものを消す (モデル本体の複製なので 1 つで数十〜数百 MB ある)。
+/// 新しいものは、同じ置き場を使っているほかのプロセスが取り込んでいる途中かもしれないので残す。
+fn remove_stale_imports(root: &Path, now: SystemTime) {
+    const STALE: std::time::Duration = std::time::Duration::from_secs(3600);
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for e in entries.flatten() {
+        // metadata はリンクをたどらない。リンクなら触らない
+        let stale = e.metadata().is_ok_and(|m| {
+            m.is_dir()
+                && m.modified()
+                    .is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > STALE))
+        });
+        if stale && e.file_name().to_str().is_some_and(is_import_staging) {
+            let _ = fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+/// ほかのプログラムがファイルを開いている間だけ起きる失敗か (Windows のウイルス対策ソフトや同期ソフト)。
+/// 5: アクセス拒否、32: 共有違反、33: ロック違反。
+fn is_transient(e: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// `transient` な失敗なら、少し待って繰り返す (合計で約 0.5 秒まで)。
+fn with_retry<T>(
+    transient: impl Fn(&std::io::Error) -> bool,
+    mut action: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    for wait_ms in [10, 20, 40, 80, 160, 200] {
+        match action() {
+            Err(e) if transient(&e) => {
+                std::thread::sleep(std::time::Duration::from_millis(wait_ms));
+            }
+            result => return result,
+        }
+    }
+    action()
+}
+
 /// 一時ファイルに書いてから rename する (途中で落ちても壊れたファイルが残らない)。
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(".tmp-{}-{}", std::process::id(), nanos()));
+    tmp.push(format!(".tmp-{}", unique_suffix()));
     let tmp = PathBuf::from(tmp);
     let result = (|| {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
-        fs::rename(&tmp, path)
+        drop(f);
+        with_retry(is_transient, || fs::rename(&tmp, path))
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
@@ -203,7 +279,7 @@ impl ModelStore {
         let tmp = tmp
             .canonicalize()
             .map_err(|e| ServerCoreError::io("resolve temporary directory", e))?;
-        // 前回の残り (中断されたアップロード) を消す。名前はこのプログラムが付けたものだけ
+        // 前回の残り (中断されたアップロードと取り込み) を消す。名前はこのプログラムが付けたものだけ
         if let Ok(entries) = fs::read_dir(&tmp) {
             for e in entries.flatten() {
                 if e.file_name()
@@ -214,6 +290,7 @@ impl ModelStore {
                 }
             }
         }
+        remove_stale_imports(&root, SystemTime::now());
         Ok(ModelStore {
             root,
             tmp,
@@ -238,8 +315,7 @@ impl ModelStore {
 
     /// アップロードを受けるための一時ファイルの場所 (保管庫と同じファイルシステム上。確定は rename)。
     pub fn temp_path(&self) -> PathBuf {
-        self.tmp
-            .join(format!("upload-{}-{}", std::process::id(), nanos()))
+        self.tmp.join(format!("upload-{}", unique_suffix()))
     }
 
     fn dir(&self, id: &str) -> ServerCoreResult<PathBuf> {
@@ -359,9 +435,7 @@ impl ModelStore {
         place: impl FnOnce(&Path) -> ServerCoreResult<()>,
     ) -> ServerCoreResult<ModelMeta> {
         let name = Self::check_name(name)?;
-        let tmp = self
-            .root
-            .join(format!(".import-{}-{}", std::process::id(), nanos()));
+        let tmp = self.root.join(format!(".import-{}", unique_suffix()));
         fs::create_dir(&tmp).map_err(|e| ServerCoreError::io("create import directory", e))?;
         let result: ServerCoreResult<ModelMeta> = (|| {
             let file = tmp.join("model.pth");
@@ -567,7 +641,6 @@ impl ModelStore {
         })
     }
 
-    /// アイコンを置く (差し替え可)。PNG / JPEG / WebP だけ。
     /// サンプルとして取得したモデルの出所 (サンプルの ID、利用規約の URL、クレジット) を残す。
     pub fn set_origin(
         &self,
@@ -584,6 +657,7 @@ impl ModelStore {
         })
     }
 
+    /// アイコンを置く (差し替え可)。PNG / JPEG / WebP だけ。
     pub fn set_icon(&self, id: &str, bytes: &[u8]) -> ServerCoreResult<ModelMeta> {
         let kind = sniff_image(bytes).ok_or_else(|| {
             ServerCoreError::invalid("the icon must be a PNG, JPEG or WebP image")
@@ -625,7 +699,13 @@ impl ModelStore {
     }
 
     pub fn delete(&self, id: &str) -> ServerCoreResult<()> {
+        let result = self.delete_files(id);
+        // 消したあとに進める。先に進めると、通知を見て一覧を読み直した側に、消える前のモデルが残り続けることがある
         self.touch();
+        result
+    }
+
+    fn delete_files(&self, id: &str) -> ServerCoreResult<()> {
         let _guard = self.lock.lock().unwrap();
         let dir = self.dir(id)?;
         if !dir.join("meta.json").is_file() {
@@ -648,6 +728,79 @@ impl ModelStore {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn ids_are_usable_folder_names() {
+        for (name, id) in [
+            ("Test 48k / F0", "test-48k-f0"),
+            ("つくよみちゃん", "model"),
+            // 40 文字で切った場所が区切りでも、末尾に - を残さない
+            (&format!("{} b", "a".repeat(39)), &"a".repeat(39)),
+            // Windows の予約名
+            ("CON", "model-con"),
+            ("Aux", "model-aux"),
+            ("com1", "model-com1"),
+            ("LPT9", "model-lpt9"),
+            ("console", "console"),
+            ("com10", "com10"),
+        ] {
+            assert_eq!(slug(name), id, "{name}");
+            assert!(valid_id(&slug(name)));
+        }
+    }
+
+    #[test]
+    fn transient_failures_are_retried_and_others_are_not() {
+        let mut calls = 0;
+        let result = with_retry(
+            |_| true,
+            || {
+                calls += 1;
+                if calls < 3 {
+                    Err(std::io::Error::other("busy"))
+                } else {
+                    Ok(calls)
+                }
+            },
+        );
+        assert_eq!(result.unwrap(), 3);
+        let mut calls = 0;
+        let result: std::io::Result<()> = with_retry(
+            |_| false,
+            || {
+                calls += 1;
+                Err(std::io::Error::other("broken"))
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn old_leftovers_of_an_interrupted_import_are_removed() {
+        let data = std::env::temp_dir().join(format!("vc-leftover-{}", unique_suffix()));
+        let models = data.join("models");
+        let own = [
+            models.join(".import-123-456"),
+            models.join(format!(".import-{}", unique_suffix())),
+        ];
+        let others = [models.join(".import-mine"), models.join("voice")];
+        for dir in own.iter().chain(&others) {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("model.pth"), "x").unwrap();
+        }
+        let store = ModelStore::open(&data).unwrap();
+        // 新しいものは、ほかのプロセスが取り込んでいる途中かもしれない
+        assert!(own.iter().all(|dir| dir.exists()));
+        let later = SystemTime::now() + std::time::Duration::from_secs(2 * 3600);
+        remove_stale_imports(&models, later);
+        assert!(own.iter().all(|dir| !dir.exists()));
+        assert!(others.iter().all(|dir| dir.join("model.pth").exists()));
+        // 名前は続けて呼んでも重ならない
+        let paths: HashSet<_> = (0..1000).map(|_| store.temp_path()).collect();
+        assert_eq!(paths.len(), 1000);
+        let _ = fs::remove_dir_all(&data);
+    }
 
     #[test]
     fn a_model_with_unusable_settings_is_still_listed() {
