@@ -18,7 +18,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -26,9 +26,10 @@ use std::{
 pub struct AudioShared {
     /// false の間、入力は捨てる (エンジン準備中)。
     pub accepting: AtomicBool,
-    /// 推論スレッドが増やすと、出力側がリングを空にして応答する。
-    pub flush_req: AtomicU64,
-    pub flush_ack: AtomicU64,
+    /// 変換スレッドが増やすと、出力側がリングの古い分を捨てて `trim_keep` サンプルだけ残し、`trim_ack` で応答する。
+    trim_req: AtomicU64,
+    trim_ack: AtomicU64,
+    trim_keep: AtomicUsize,
     pub in_overruns: AtomicU64,
     pub in_dropped_frames: AtomicU64,
     pub out_underruns: AtomicU64,
@@ -50,8 +51,9 @@ impl AudioShared {
     pub fn new(gain_db: f32) -> Self {
         Self {
             accepting: AtomicBool::new(false),
-            flush_req: AtomicU64::new(0),
-            flush_ack: AtomicU64::new(0),
+            trim_req: AtomicU64::new(0),
+            trim_ack: AtomicU64::new(0),
+            trim_keep: AtomicUsize::new(0),
             in_overruns: AtomicU64::new(0),
             in_dropped_frames: AtomicU64::new(0),
             out_underruns: AtomicU64::new(0),
@@ -70,6 +72,17 @@ impl AudioShared {
     pub fn set_gain_db(&self, db: f32) {
         self.gain
             .store(db_to_linear(db).to_bits(), Ordering::Relaxed);
+    }
+    /// 出力側に、リングの残りを `keep` サンプルまで減らすよう頼む (変換スレッドだけが呼ぶ)。
+    /// 前の依頼がまだ済んでいなければ、何もせず false。
+    pub(crate) fn request_trim(&self, keep: usize) -> bool {
+        let last = self.trim_req.load(Ordering::Relaxed);
+        if self.trim_ack.load(Ordering::Acquire) != last {
+            return false;
+        }
+        self.trim_keep.store(keep, Ordering::Relaxed);
+        self.trim_req.store(last.wrapping_add(1), Ordering::Release);
+        true
     }
     /// 前回の呼び出し以降のピーク (線形) を取り出す。
     pub fn take_peak(slot: &AtomicU32) -> f32 {
@@ -125,27 +138,43 @@ impl Capture {
 pub struct Render {
     consumer: Consumer,
     shared: Arc<AudioShared>,
-    /// flush 以降に 1 サンプルでも再生したか (再生開始前の無音は underrun に数えない)。
+    /// 1 サンプルでも再生したか (再生開始前の無音は underrun に数えない)。
     started: bool,
-    seen_flush: u64,
+    seen_trim: u64,
 }
+
+/// 古い分を捨てたときに、前後の音をつなぐ長さの上限 (サンプル。48 kHz で約 5 ms)。
+const SPLICE: usize = 256;
 impl Render {
     pub fn new(consumer: Consumer, shared: Arc<AudioShared>) -> Self {
         Self {
             consumer,
             shared,
             started: false,
-            seen_flush: 0,
+            seen_trim: 0,
         }
     }
-    fn handle_flush(&mut self) {
-        let request = self.shared.flush_req.load(Ordering::Acquire);
-        if request != self.seen_flush {
-            self.consumer.skip(usize::MAX);
-            self.started = false;
-            self.seen_flush = request;
-            self.shared.flush_ack.store(request, Ordering::Release);
+    /// リングから取り出す。捨てる依頼が来ていれば、古い分を飛ばし、飛ばす前後の音を短く重ねる (プチッという音を避ける)。
+    fn pop(&mut self, out: &mut [f32]) -> usize {
+        let request = self.shared.trim_req.load(Ordering::Acquire);
+        if request == self.seen_trim {
+            return self.consumer.pop(out);
         }
+        self.seen_trim = request;
+        let keep = self.shared.trim_keep.load(Ordering::Relaxed);
+        let extra = self.consumer.len().saturating_sub(keep);
+        let mut old = [0f32; SPLICE];
+        let splice = self
+            .consumer
+            .pop(&mut old[..SPLICE.min(extra).min(out.len())]);
+        self.consumer.skip(extra - splice);
+        self.shared.trim_ack.store(request, Ordering::Release);
+        let n = self.consumer.pop(out);
+        for (i, (new, old)) in out[..n].iter_mut().zip(&old[..splice]).enumerate() {
+            let w = (i + 1) as f32 / (splice + 1) as f32;
+            *new = *new * w + old * (1.0 - w);
+        }
+        n
     }
     fn finish(&self, out: &mut [f32]) {
         let gain = f32::from_bits(self.shared.gain.load(Ordering::Relaxed));
@@ -158,8 +187,7 @@ impl Render {
     }
     /// 実時間の出力: 必ず out.len() サンプル埋める。
     pub fn fill(&mut self, out: &mut [f32]) {
-        self.handle_flush();
-        let n = self.consumer.pop(out);
+        let n = self.pop(out);
         if n > 0 {
             self.started = true;
         }
@@ -176,8 +204,7 @@ impl Render {
     }
     /// 実時間でないファイル処理用: あるだけ取り出す (underrun の概念なし)。
     pub fn take_available(&mut self, out: &mut [f32]) -> usize {
-        self.handle_flush();
-        let n = self.consumer.pop(out);
+        let n = self.pop(out);
         self.finish(&mut out[..n]);
         n
     }
@@ -543,9 +570,16 @@ fn stream_error(
         if error.kind() == cpal::ErrorKind::Xrun {
             shared.device_xruns.fetch_add(1, Ordering::Relaxed);
         } else if let Ok(mut slot) = shared.stream_error.lock() {
-            *slot = Some(format!("{direction}ストリーム: {error}"));
+            *slot = Some(format!("the {direction} stream stopped: {error}"));
         }
     }
+}
+
+/// 出力コールバックが、実時間より何秒先までの音を要求されているか。
+/// デバイスの時計は OS の時計と少しずれるので、その分 (1 %) を差し引く。引かないと、時計の速いデバイスでは何時間も動かすうちに
+/// ずれが積もり、待たせる必要のない実デバイスを待たせてしまう。
+fn ahead_of_real_time(frames: u64, rate: f64, elapsed: f64) -> f64 {
+    frames as f64 / rate - elapsed * 1.01
 }
 
 fn build_input<T: Pcm>(
@@ -556,7 +590,7 @@ fn build_input<T: Pcm>(
 ) -> Result<cpal::Stream, cpal::Error> {
     let channels = config.channels.max(1) as usize;
     let mut scratch = vec![0f32; SCRATCH_FRAMES];
-    let errors = stream_error(&shared, "入力");
+    let errors = stream_error(&shared, "input");
     device.build_input_stream(
         config,
         move |data: &[T], info: &cpal::InputCallbackInfo| {
@@ -595,7 +629,7 @@ fn build_output<T: Pcm>(
 ) -> Result<cpal::Stream, cpal::Error> {
     let channels = config.channels.max(1) as usize;
     let mut scratch = vec![0f32; SCRATCH_FRAMES];
-    let errors = stream_error(&shared, "出力");
+    let errors = stream_error(&shared, "output");
     let rate = config.sample_rate.max(1) as f64;
     let mut pace: Option<(std::time::Instant, u64)> = None;
     device.build_output_stream(
@@ -605,7 +639,7 @@ fn build_output<T: Pcm>(
             // そうしないと音声スレッドが空回りして 1 コアを使い切る。実デバイスは実時間でしか要求しないので、ここには入らない。
             let (start, frames) = pace.get_or_insert_with(|| (std::time::Instant::now(), 0));
             *frames += (data.len() / channels) as u64;
-            let ahead = *frames as f64 / rate - start.elapsed().as_secs_f64();
+            let ahead = ahead_of_real_time(*frames, rate, start.elapsed().as_secs_f64());
             if ahead > 1.0 {
                 std::thread::sleep(Duration::from_secs_f64((ahead - 1.0).min(0.05)));
             }
@@ -1015,7 +1049,7 @@ mod exclusive_streams {
         wx::Events {
             error: Box::new(move |message| {
                 if let Ok(mut slot) = on_error.stream_error.lock() {
-                    *slot = Some(format!("{direction}ストリーム: {message}"));
+                    *slot = Some(format!("the {direction} stream stopped: {message}"));
                 }
             }),
             glitch: Box::new(move || {
@@ -1047,7 +1081,7 @@ mod exclusive_streams {
                         .store(out.len() as u32, Ordering::Relaxed);
                     render.fill(out);
                 }),
-                events(shared, "出力"),
+                events(shared, "output"),
             )
             .map_err(|e| open_error(false, pattern, e))?;
             let info = stream.info().clone();
@@ -1075,7 +1109,7 @@ mod exclusive_streams {
                         .store(mono.len() as u32, Ordering::Relaxed);
                     capture.feed(mono);
                 }),
-                events(shared, "入力"),
+                events(shared, "input"),
             )
             .map_err(|e| open_error(true, pattern, e))?;
             let info = stream.info().clone();
@@ -1090,5 +1124,56 @@ mod exclusive_streams {
             opened.input = Some(AudioStream::Exclusive(stream));
         }
         Ok((capture, render))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ring::ring;
+
+    fn output(samples: usize) -> (Producer, Render, Arc<AudioShared>) {
+        let shared = Arc::new(AudioShared::new(0.0));
+        let (mut producer, consumer) = ring(1 << 14);
+        producer.push(&(0..samples).map(|i| i as f32 * 1e-4).collect::<Vec<_>>());
+        let render = Render::new(consumer, shared.clone());
+        (producer, render, shared)
+    }
+
+    #[test]
+    fn trimming_keeps_the_newest_audio_and_joins_it_without_a_jump() {
+        let (producer, mut render, shared) = output(8000);
+        let mut out = vec![0f32; 480];
+        render.fill(&mut out);
+        assert_eq!(out[479], 479.0 * 1e-4);
+        assert!(shared.request_trim(1000));
+        // 済むまでは重ねて頼めない
+        assert!(!shared.request_trim(10));
+        render.fill(&mut out);
+        assert_eq!(producer.len(), 1000 - 480);
+        // つなぎ目: 直前の音の続きから始まり、残した側の音に移る
+        assert!((out[0] - 480.0 * 1e-4).abs() < 0.01, "{}", out[0]);
+        assert_eq!(out[SPLICE], (7000 + SPLICE) as f32 * 1e-4);
+        let jump = out
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0f32, f32::max);
+        assert!(jump < 0.01, "{jump}");
+        assert_eq!(shared.out_underruns.load(Ordering::Relaxed), 0);
+        // 済んだあとは、また頼める。残りが少なければ何も捨てない
+        assert!(shared.request_trim(5000));
+        render.fill(&mut out);
+        assert_eq!(out[0], 7480.0 * 1e-4);
+    }
+
+    #[test]
+    fn a_fast_device_clock_is_not_mistaken_for_a_device_without_a_clock() {
+        // 時計が 0.05 % 速い実デバイスを 30 日
+        let rate = 48_000.0;
+        let elapsed = 30.0 * 86_400.0;
+        let frames = (elapsed * rate * 1.0005) as u64;
+        assert!(ahead_of_real_time(frames, rate, elapsed) < 0.0);
+        // 待たずに返るデバイスは、すぐに 1 秒を超える
+        assert!(ahead_of_real_time(96_000, rate, 0.1) > 1.0);
     }
 }

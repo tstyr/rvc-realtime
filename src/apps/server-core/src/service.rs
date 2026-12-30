@@ -205,6 +205,8 @@ pub struct PerfStatus {
     pub deadline_misses: u64,
     /// 滞留超過で捨てた入力 (ms)。
     pub input_dropped_ms: f64,
+    /// スピーカーへの出力がたまりすぎて捨てた量 (ms)。出力デバイスの時計が入力より遅いときや、処理が一時的に止まったあと。
+    pub output_dropped_ms: f64,
     /// デバイス入力の取りこぼし回数 / デバイス出力の不足回数。
     pub device_in_overruns: u64,
     pub device_out_underruns: u64,
@@ -2618,10 +2620,12 @@ impl Worker {
                 state: String::new(),
                 running: false,
                 monitor: String::new(),
+    output_dropped: Burst,
                 sleep: String::new(),
                 priority: String::new(),
                 miss: Burst::new(BURST_WINDOW),
                 dropped: Burst::new(BURST_WINDOW),
+    output_dropped_ms: f64,
                 device: Burst::new(BURST_WINDOW),
                 xruns: 0,
                 dropped_ms: 0.0,
@@ -2699,9 +2703,11 @@ impl Worker {
         self.times.clear();
         self.time_pos = 0;
         self.perf = PerfStatus::default();
+                output_dropped: Burst::new(BURST_WINDOW),
         self.mic_dropped = 0;
     }
 
+                output_dropped_ms: 0.0,
     /// 状態が変わったあとの後始末: GPU キャッシュの掃除、スリープの抑止、プロセスの優先度。
     fn after_state_change(&mut self) {
         if self.engine.is_none() {
@@ -2770,6 +2776,7 @@ impl Worker {
                     s.last_error.as_deref().unwrap_or("")
                 ),
                 State::Stopped if was_running => log_info!(
+        self.log.output_dropped_ms = 0.0;
                     "convert",
                     "stopped model={:?} blocks={} proc_ms_p50={:.1} proc_ms_max={:.1} overruns={} input_dropped_ms={:.0}",
                     s.model.as_deref().unwrap_or(""),
@@ -2926,6 +2933,17 @@ impl Worker {
         if stale {
             self.set_status(|s| {
                 s.input_exclusive = input;
+        if p.output_dropped_ms > self.log.output_dropped_ms {
+            let add = p.output_dropped_ms - self.log.output_dropped_ms;
+            if self.log.output_dropped.hit(add as u64) {
+                log_warn!(
+                    "perf",
+                    "output dropped (the output queue was over the limit) ms={add:.0} total_ms={:.0}",
+                    p.output_dropped_ms
+                );
+            }
+        }
+        self.log.output_dropped_ms = p.output_dropped_ms;
                 s.output_exclusive = output;
             });
         }
@@ -2959,6 +2977,15 @@ impl Worker {
             });
             return;
         };
+        if let Some((n, t)) = self.log.output_dropped.drain()
+            && n > 0
+        {
+            log_warn!(
+                "perf",
+                "output dropped ms={n} more in the last {:.0} s",
+                t.as_secs_f64()
+            );
+        }
         if self.monitor_failed.as_ref() == Some(&name) {
             return;
         }
@@ -3034,10 +3061,10 @@ impl Worker {
             r.process(block, &mut m.buf);
             &m.buf
         };
-        // モニタのデバイスの時計が遅いと、たまり続けて遅れが伸びる。0.25 秒 + 1 ブロックを超えていたら、たまった分を捨てる
+        // モニタのデバイスの時計が遅いと、たまり続けて遅れが伸びる。0.25 秒 + 1 ブロックを超えていたら、古い分を捨てる
         let queued = m.producer.len();
-        if queued > m.rate as usize / 4 + data.len() {
-            m.audio.flush_req.fetch_add(1, Ordering::AcqRel);
+        m.producer.push(data);
+        if trim_output(&m.audio, queued, data.len(), m.rate as usize, 0) > 0 {
             m.overruns += 1;
         }
         m.producer.push(data);
@@ -3220,7 +3247,8 @@ impl Worker {
         let audio = Arc::new(AudioShared::new(0.0));
         let want_mic = route.input == InputKind::Mic;
         let want_spk = route.output == OutputKind::Speaker;
-        // リングは 2 秒分 (滞留の上限は設定側で別に管理する)。デバイスのレートは開くまで分からないので、上限の 192 kHz で取る
+        // リングは 192 kHz で 2 秒分以上 (デバイスのレートは開くまで分からないので、上限で取る。48 kHz なら 10 秒を超える)。
+        // 滞留の上限は別に管理する (入力: read_block、出力: write_block)
         let (in_prod, in_cons) = ring::ring(if want_mic { DEVICE_RING_FRAMES } else { 16 });
         let (out_prod, out_cons) = ring::ring(if want_spk { DEVICE_RING_FRAMES } else { 16 });
         let in_name = route
@@ -3768,8 +3796,9 @@ impl Worker {
         let Some(io) = self.io.as_mut() else { return };
         match &mut io.sink {
             Sink::Speaker { producer, .. } => {
-                self.perf.output_queue_ms =
-                    producer.len() as f64 * 1000.0 / self.rates.1.max(1) as f64;
+                let rate = self.rates.1.max(1) as usize;
+                let queued = producer.len();
+                self.perf.output_queue_ms = queued as f64 * 1000.0 / rate as f64;
                 producer.push(block);
             }
             Sink::Port => {
@@ -3853,6 +3882,11 @@ impl Worker {
         } else if let Some((key, engine)) = self.engine.as_mut() {
             // 1 チャンク分を渡すので、1 チャンク分の出力が返る (周波数変換・SOLA・クロスフェードはエンジンの中)
             let result = if key.live_formant {
+                // 出力デバイスの時計が入力より遅い、または処理が一時的に止まって入力をまとめて変換したときは、
+                // 出力がたまって遅れが伸びたままになる。上限を超えたら古い分を捨てて戻す
+                let max_backlog = self.desired.global.max_backlog_ms() as usize * rate / 1000;
+                let dropped = trim_output(&io.audio, queued, block.len(), rate, max_backlog);
+                self.perf.output_dropped_ms += dropped as f64 * 1000.0 / rate as f64;
                 let received = engine.position().input_samples;
                 if self
                     .formant
@@ -4187,6 +4221,28 @@ mod tests {
         assert_eq!(got.selected_model.as_deref(), Some("voice"));
         assert!(got.model_order.is_empty());
         assert!(
+/// 出力の待ち行列が上限を超えていたら、古い分を捨てるように出力側へ頼む。戻り値: 捨てるサンプル数 (頼まなければ 0)。
+/// `queued`: このブロックを積む前の残量。上限は 1 ブロック + 「0.25 秒と `max_backlog` の長い方」で、ふだんの残量
+/// (0〜1 ブロック) では超えない。残すのは、このブロックと、次のブロックが遅れても途切れないための余裕 (最大 0.1 秒)。
+fn trim_output(
+    audio: &AudioShared,
+    queued: usize,
+    block: usize,
+    rate: usize,
+    max_backlog: usize,
+) -> usize {
+    if queued <= block + max_backlog.max(rate / 4) {
+        return 0;
+    }
+    let keep = block + block.min(rate / 10);
+    // 前に頼んだ分がまだ済んでいない (デバイスが止まっている) なら、重ねて頼まない
+    if audio.request_trim(keep) {
+        (queued + block).saturating_sub(keep)
+    } else {
+        0
+    }
+}
+
             got.global
                 == GlobalSettings {
                     threads: 2,
