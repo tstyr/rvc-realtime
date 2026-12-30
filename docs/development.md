@@ -50,7 +50,8 @@ Invoke-RestMethod http://127.0.0.1:28781/api/v1/info
 
 ## 変更時の検証
 
-- エンジンは Linux で `cmake -S src/engines/rvc -B src/engines/rvc/build-cpu` と `cmake --build src/engines/rvc/build-cpu --parallel 2`。
+- エンジンは Linux で `cmake -S src/engines/rvc -B src/engines/rvc/build-cpu` と `cmake --build src/engines/rvc/build-cpu --parallel 2`。`build-cpu` の `rvcn_*_test` (F0、音量、自然さの処理、UTF-8 のパス) はモデルなしで動く。
 - Rust は該当する crate で `cargo fmt --check` と `cargo test --locked`。モデルを使う試験は [サーバーの README](../src/apps/vcclient-server/README.md) を参照。
 - GPU の喪失からの復帰は、D3D12 対応 GPU のある Windows で `RVCN_TEST_ASSETS` を指定し、`src/apps/server-core` で `cargo test --locked --features test-hooks --test gpu_recovery` を実行する。サーバも `--features test-hooks` でビルドすると、環境変数 `RVCN_TEST_DEVICE_LOSS=50,50` (変換した回数。`build` は次の構築中) でデバイスを失わせられる。このビルドは配布しない。
-- `src/apps/gui` は `pnpm install --frozen-lockfile`、`pnpm lint`、`pnpm typecheck`、`pnpm format:check`。
+- `src/apps/gui` は `pnpm install --frozen-lockfile`、`pnpm lint`、`pnpm typecheck`、`pnpm format:check`、`pnpm test` (Node.js 24)。
+- ウィンドウ (`src/apps/gui/src-tauri`) は、先に `pnpm build` で画面を作ってから `cargo test --locked`。Linux では `libwebkit2gtk-4.1-dev` が要る。
