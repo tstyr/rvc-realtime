@@ -43,11 +43,11 @@ struct LayerCapture {
       if (hi == lo) {
         data.histogram[0] = data.finite;
       } else {
-        const double scale = RVCN_LAYER_HISTOGRAM_BINS / (hi - lo);
+        const double scale = double(RVCN_LAYER_HISTOGRAM_BINS) / (hi - lo);
         for (size_t i = 0; i < count; ++i) {
           const double v = values[i];
           if (std::isfinite(v))
-            ++data.histogram[std::min(int((v - lo) * scale), RVCN_LAYER_HISTOGRAM_BINS - 1)];
+            ++data.histogram[std::min(int((v - lo) * scale), int(RVCN_LAYER_HISTOGRAM_BINS) - 1)];
         }
       }
     }
