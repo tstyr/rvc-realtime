@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src tools",
+    "test": "node --test \"tools/test-*.mjs\"",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

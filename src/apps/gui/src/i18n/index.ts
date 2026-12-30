@@ -52,9 +52,9 @@ export function defaultLang(): Lang {
 
 export type Key = keyof Dict;
 
-/** `{name}` の形の差し込みを置き換える。 */
+/** `{name}` の形の差し込みを置き換える (値に `$&` などが入っていても、そのまま出す)。 */
 export function translate(lang: Lang, key: Key, vars?: Record<string, string | number>): string {
   let text: string = dictionaries[lang][key];
-  if (vars) for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v));
+  if (vars) for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, () => String(v));
   return text;
 }
